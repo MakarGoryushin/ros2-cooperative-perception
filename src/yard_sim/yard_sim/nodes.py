@@ -94,8 +94,8 @@ class RadioNode(Node):
         relay = self.declare_parameter("relay", True).value
         seed = self.declare_parameter("seed", 1).value
         positioning = self.declare_parameter("positioning", True).value
-        if generation not in ("5g", "6g") or weather not in ("dry", "rain", "outage"):
-            raise ValueError("generation must be 5g or 6g; weather must be dry, rain or outage")
+        if generation not in ("4g", "5g", "6g") or weather not in ("dry", "rain", "outage"):
+            raise ValueError("generation must be 4g, 5g or 6g; weather must be dry, rain or outage")
         if rain < 0:
             raise ValueError("rain_rate must be nonnegative")
         self.model = Network(generation, weather, rain, reflector, relay, seed, positioning)

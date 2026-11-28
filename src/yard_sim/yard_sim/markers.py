@@ -4,7 +4,7 @@ import math
 from geometry_msgs.msg import Point
 from visualization_msgs.msg import Marker, MarkerArray
 
-from .scene import BASE, BLOCKER, CAMERA, CLOSURE_TIME, EDGES, REFLECTOR, RELAY, VAN, WAYPOINTS
+from .scene import RELAYS, REFLECTORS, BUILDINGS, city_traffic, BASE, BLOCKER, CAMERA, CLOSURE_TIME, EDGES, REFLECTOR, RELAY, truck_bounds, WAYPOINTS
 
 
 def draw(world, state):
@@ -43,14 +43,21 @@ def draw(world, state):
     pale = (.73, .81, .90, 1.)
 
     box((2.4, -4.7), (31.0, 15.2, .04), (.095, .125, .17, 1.), z=-.04)
-    box((0., -5.2), (2.8, 16.0, .04), slate)
+    box((-1.2, -5.2), (6., 24.0, .04), slate)
     box((.0, 0.), (26., 1.0, .045), (.30, .36, .41, 1.), z=.06)
     for y in (-12., -10., -8., -6., -4., -2., 2.):
         box((0., y), (.07, .72, .04), (.51, .57, .62, 1.), z=.08)
 
-    x0, x1, y0, y1 = VAN
+    for x0, x1, y0, y1 in BUILDINGS:
+        box(((x0+x1)/2, (y0+y1)/2), (x1-x0, y1-y0, 2), (.57,.51,.45,1.), z=1.)
+    box((4.,-16.), (34.,6.,.05), slate)
+    for name, xy in city_traffic(world.now).items():
+        drone = name.startswith("drone")
+        box(xy, (.6,.6,.25) if drone else (3.7,1.55,.7), amber if drone else pale, z=5. if drone else .4)
+    x0, x1, y0, y1 = truck_bounds(world.now)
     box(((x0+x1)/2, (y0+y1)/2), (x1-x0, y1-y0, .75), (.42, .49, .58, 1.), z=.41)
-    text(((x0+x1)/2, (y0+y1)/2), "Parked van", .40)
+    box(((x0+x1)/2,y1-1.), (x1-x0,2.,1.2), (.8,.45,.23,1.), z=.65)
+    text(((x0+x1)/2, (y0+y1)/2), "Truck + trailer", .40)
     for name, point in WAYPOINTS.items():
         box(point, (.34, .34, .12), pale)
     for edge in EDGES:
@@ -66,12 +73,18 @@ def draw(world, state):
             text((xy[0], xy[1]+.50), name, .41)
     line([CAMERA, BASE], (.44, .72, .77, 1.), .07, z=.35)
 
+    for i, point in enumerate(RELAYS):
+        box(point, (.3,.3,1.2), cyan, z=.6)
+        text(point, f"R{i+1}", .3)
+    for i, point in enumerate(REFLECTORS):
+        box(point, (.6,.1,.7), amber, z=.4)
+        text(point, f"O{i+1}", .3)
     link = state.get("link")
     if link and world.now - link["at"] < .45:
         line(link["points"], cyan if link["ghz"] > 100 else amber, .19, z=.4)
     if world.now >= CLOSURE_TIME:
         box(BLOCKER, (.75, .82, .58), red, z=.33)
-        text((BLOCKER[0], BLOCKER[1]-.72), "Road closed", .42, red)
+        text((BLOCKER[0], BLOCKER[1]-.72), "Footpath repairs", .42, red)
 
     box((0., world.car_y-1.95), (1.78, 3.9, .54), red if "brake" in world.car_reason else cyan, z=.34)
     box((0., world.car_y-.65), (1.50, 1.0, .59), (.14, .34, .45, 1.), z=.48)
@@ -88,8 +101,6 @@ def draw(world, state):
     selected = next((robot for robot in world.robots if robot.started and not robot.done), None)
     if selected and selected.plan:
         points = [selected.xy]
-        if selected.return_to_anchor:
-            points.extend(selected.return_to_anchor)
         points.extend(WAYPOINTS[name] for name in selected.plan[1:])
         if len(points) > 1:
             line(points, lime, .12, z=.22)

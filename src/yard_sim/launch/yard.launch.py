@@ -12,7 +12,7 @@ def generate_launch_description():
     defaults = {
         "generation": "6g", "weather": "dry", "robots": "32", "seed": "1",
         "speed": "1.0", "rain_rate": "60.0", "map_rate": "5.0", "rviz": "true",
-        "reflector": "true", "relay": "true", "positioning": "true", "output": "", "dashboard": "false",
+        "reflector": "true", "relay": "true", "positioning": "true", "output": "", "dashboard": "false", "dashboard_port": "8765",
     }
     def value(name, expected_type=str):
         return ParameterValue(LaunchConfiguration(name), value_type=expected_type)
@@ -32,6 +32,7 @@ def generate_launch_description():
             "output": value("output"),
         }]),
         Node(package="yard_sim", executable="dashboard", output="screen",
+             arguments=["--port", LaunchConfiguration("dashboard_port")],
              condition=IfCondition(LaunchConfiguration("dashboard"))),
         Node(package="rviz2", executable="rviz2", arguments=["-d", display], output="screen",
              condition=IfCondition(LaunchConfiguration("rviz"))),

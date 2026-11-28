@@ -4,9 +4,9 @@ import itertools
 import math
 import random
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .scene import BASE, DT, REFLECTOR, RELAY, hits_van
+from .scene import BASE, DT, REFLECTORS, RELAYS, hits_obstacle
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,11 @@ LOW = Band(3.5, 106 * 12 * 28_000 * 4 * .55 * .92 * .55,
            80.0, .0001155, 1.4544, .22, math.radians(1.0))
 # Exploratory high-band link, assuming 200 MHz, 2 bit/s/Hz, and .55 availability.
 HIGH = Band(150.0, 200e6 * 2 * .55, 100.3, 1.5823, .6494, .07, math.radians(.3))
+
+
+# LTE band 42, 20 MHz, normal CP. Use the same scheduling share and MCS as LOW.
+LTE = replace(LOW, rate=100 * 12 * 14_000 * 4 * .55 * .92 * .55)
+PROFILES = {"4g": (LTE,), "5g": (LOW,), "6g": (HIGH, LOW)}
 
 
 def margin(band, a, b, rain, extra_loss=0.0, distance=None):
@@ -49,6 +54,8 @@ class Network:
         self.sent, self.delivered, self.dropped = Counter(), Counter(), Counter()
         self.bands, self.routes = Counter(), Counter()
         self.latencies = defaultdict(list)
+        self.recent_paths = {}
+        self.map_bytes = 0
         self.current_link = None
         self.last_warning_link = None
         self.low_devices = set()
@@ -65,25 +72,30 @@ class Network:
     def up(self, now):
         return self.weather != "outage" or not 1.25 <= now < 10.0
 
-    def path(self, endpoint, rain):
+    def path(self, endpoint, rain, now=0.):
         """Antenna-to-device path. Returned coordinates are base to device."""
-        for band in ((HIGH, LOW) if self.generation == "6g" else (LOW,)):
+        for band in PROFILES[self.generation]:
             candidates = []
             direct = margin(band, BASE, endpoint, rain,
-                            (20 if band is HIGH else 12) if hits_van(BASE, endpoint) else 0)
+                            (20 if band is HIGH else 12) if hits_obstacle(BASE, endpoint, now) else 0)
             if direct >= 0:
                 candidates.append((1, -direct, "direct", [BASE, endpoint]))
-            if self.allow_reflector and band is HIGH and not (
-                hits_van(BASE, REFLECTOR) or hits_van(REFLECTOR, endpoint)
-            ):
-                length = math.dist(BASE, REFLECTOR) + math.dist(REFLECTOR, endpoint)
-                reflect = margin(band, BASE, endpoint, rain, extra_loss=0.45, distance=length)
-                if reflect >= 0:
-                    candidates.append((1, -reflect, "reflector", [BASE, REFLECTOR, endpoint]))
-            if self.allow_relay and not (hits_van(BASE, RELAY) or hits_van(RELAY, endpoint)):
-                relay = min(margin(band, BASE, RELAY, rain), margin(band, RELAY, endpoint, rain))
-                if relay >= 0:
-                    candidates.append((2, -relay, "relay", [BASE, RELAY, endpoint]))
+            if self.allow_reflector and band is HIGH:
+                for reflector in REFLECTORS:
+                    if hits_obstacle(BASE, reflector, now) or hits_obstacle(reflector, endpoint, now):
+                        continue
+                    length = math.dist(BASE, reflector) + math.dist(reflector, endpoint)
+                    reflect = margin(band, BASE, endpoint, rain, extra_loss=.45, distance=length)
+                    if reflect >= 0:
+                        candidates.append((1, -reflect, "reflector", [BASE, reflector, endpoint]))
+            if self.allow_relay:
+                # Relays have a wired backhaul. The final radio hop shares the cell budget.
+                for relay in RELAYS:
+                    if hits_obstacle(relay, endpoint, now):
+                        continue
+                    strength = margin(band, relay, endpoint, rain)
+                    if strength >= 0:
+                        candidates.append((1, -strength, "relay", [relay, endpoint]))
             if candidates:
                 hops, loss, name, points = min(candidates)
                 return band, hops, dict(path=name, points=points, margin_db=-loss, ghz=band.ghz)
@@ -105,9 +117,9 @@ class Network:
         fixes = {}
         rain = self.rain(now)
         for name, point in sorted(endpoints.items()):
-            if name == "car" or hits_van(BASE, point):
+            if not name.startswith("rover_") or hits_obstacle(BASE, point, now):
                 continue
-            for band in ((HIGH, LOW) if self.generation == "6g" else (LOW,)):
+            for band in PROFILES[self.generation]:
                 if margin(band, BASE, point, rain) < 0:
                     continue
                 distance = math.dist(BASE, point)
@@ -134,7 +146,7 @@ class Network:
             kind = message["kind"]
             device = message["sender"] if message["recipient"] == "dispatcher" else message["recipient"]
             if device not in paths:
-                paths[device] = self.path(endpoints[device], rain) if device in endpoints and self.up(now) else None
+                paths[device] = self.path(endpoints[device], rain, now) if device in endpoints and self.up(now) else None
             link = paths[device]
             if cursor > message["due"] or link is None:
                 self.dropped[kind] += 1
@@ -147,6 +159,7 @@ class Network:
                 if self.first_switch is None:
                     self.first_switch = now
             self.last_band[device] = band.ghz
+            self.recent_paths[device] = (now, description["points"])
             if device == "car":
                 self.current_link = {**description, "at": now}
             cursor += message["size"] * 8 / band.rate * hops
@@ -163,6 +176,8 @@ class Network:
                 self.dropped[kind] += 1
                 continue
             self.delivered[kind] += 1
+            if kind == "map":
+                self.map_bytes += message["size"]
             origin = message["payload"].get("observed", message["created"]) if kind == "warning" else message["created"]
             self.latencies[kind].append(round(now - origin, 6))
             if kind == "warning":
@@ -176,6 +191,8 @@ class Network:
 
     def state(self, now):
         return {
+            "paths": {k: p for k, (t, p) in self.recent_paths.items() if now - t < .25 and self.up(now)},
+            "map_mbps": self.map_bytes * 8 / max(now, DT) / 1e6,
             "generation": self.generation, "weather": self.weather, "rain": self.rain(now),
             "up": self.up(now), "link": self.current_link, "warning_link": self.last_warning_link,
             "sent": dict(self.sent), "delivered": dict(self.delivered), "dropped": dict(self.dropped),

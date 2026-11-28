@@ -33,8 +33,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    cases = [(generation, weather) for generation in ("5g", "6g") for weather in ("dry", "rain")]
-    cases.append(("6g", "outage"))
+    cases = [(generation, weather) for generation in ("4g", "5g", "6g") for weather in ("dry", "rain", "outage")]
     results = [simulate(g, w, n, args.seed, args.rain_rate, args.map_rate)
                for n in args.robots for g, w in cases]
     output = json.dumps(results, ensure_ascii=False, indent=2)

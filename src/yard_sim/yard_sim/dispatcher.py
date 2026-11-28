@@ -30,12 +30,16 @@ class Dispatcher:
                         self.blocked.add(edge)
                         if self.first_closure is None:
                             self.first_closure = now
-        if round(now / DT) % 8 == 0 and self.blocked:
+        if round(now / DT) % 8 == 0:
             live = {name: info for name, (seen, info) in self.robots.items()
                     if now - seen <= 1.0 and not info["done"]}
-            load = Counter(tuple(info["edge"]) for info in live.values() if info["edge"])
+            load = Counter(edge for info in live.values()
+                           for edge in zip(info["plan"], info["plan"][1:]))
             for name, info in sorted(live.items()):
-                path = route(info["anchor"], self.blocked, load)
+                previous = list(zip(info["plan"], info["plan"][1:]))
+                load.subtract(previous)
+                path = route(info["anchor"], self.blocked, load, info.get("destination","goal"))
+                load.update(zip(path, path[1:]) if path else previous)
                 if path and path != info["plan"]:
                     outgoing.append(packet("route", "dispatcher", name, now, 0, 0.6, path))
         return outgoing

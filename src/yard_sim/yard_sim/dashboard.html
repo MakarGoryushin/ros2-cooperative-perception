@@ -1,40 +1,146 @@
 <!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Двор · Диспетчерская</title>
 <style>
-[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#192f32;font:15px/1.45 system-ui,sans-serif}main{max-width:1320px;margin:auto;padding:24px clamp(14px,3vw,48px)}header,.toolbar,.play,.row,.legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #cbd4cd;padding-bottom:14px}h1{font-size:clamp(25px,3vw,40px);margin:0;letter-spacing:-.055em}h2{font-size:19px;margin:0 0 12px;letter-spacing:-.025em}.brand{font-size:12px;color:#426362;font-weight:700;letter-spacing:.12em}.toolbar{margin:16px 0}.toolbar label{display:flex;align-items:center;gap:7px;color:#485f5c}select,button{font:inherit;color:inherit;background:white;border:1px solid #c4ceca;border-radius:7px;padding:6px 10px;cursor:pointer}button:hover,select:hover{border-color:#24716a}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #2b8782}.grid{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(260px,1fr);gap:16px}.map,.side,.compare{border:1px solid #c9d0c8;border-radius:13px;overflow:hidden;background:#fff}.map{display:flex;flex-direction:column}.maphead{display:flex;justify-content:space-between;padding:12px 18px;font-weight:650}.maphead span:last-child{color:#617472;font-size:13px}.side{background:#163638;color:#eff8ef;padding:22px}.side small{color:#b5cfc4}.side h3{margin:12px 0 5px;font-size:22px;line-height:1.15}.side p{margin:4px 0 16px;color:#cfdfd9}.side hr{height:1px;border:0;background:#45635f;margin:16px 0}.kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #385754;padding:7px 0}.kv b{font-variant-numeric:tabular-nums}.legend{gap:12px;padding:9px 16px;font-size:12px}.key:before{content:"";display:inline-block;width:10px;height:10px;background:var(--c);border-radius:3px;margin-right:4px}canvas{width:100%;display:block;background:#e6eae0}.play{border-top:1px solid #dbe1d9;padding:10px 14px;flex-wrap:nowrap;margin-top:auto}.play button{min-width:74px;background:#184641;color:white}.play input{min-width:30px;flex:1;accent-color:#21786d}.play output{font:13px monospace;white-space:nowrap}.compare{padding:15px 20px;margin-top:14px}.compare p{margin:4px 0 10px;color:#516461;font-size:13px}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}th,td{padding:6px;border-top:1px solid #e0e6df}th{font-size:12px;color:#576e67}.jumps{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}.jumps button{font-size:12px}.side .jumps button{background:#284c49;color:#edf5ed;border-color:#59736b}@media(max-width:790px){.grid{grid-template-columns:1fr}.side{padding:16px}.compare{overflow:auto}main{padding:12px}.toolbar{gap:8px}.toolbar label{font-size:13px}}
-</style><main><header><div><div class="brand">ДИСПЕТЧЕРСКАЯ ДВОРА</div><h1>Совместное восприятие</h1></div><span id="source"></span></header>
-<div class="toolbar"><label>Сеть <select id="g"><option>6G</option><option>5G</option></select></label><label>Условия <select id="w"><option value="rain">Дождь</option><option value="dry">Сухо</option><option value="outage">Обрыв связи</option></select></label><label>Доставщики <select id="n"><option>32</option><option>4</option></select></label><button id="live" hidden>Подключить ROS 2</button></div>
-<div class="grid"><section class="map"><div class="maphead"><span>Карта двора</span><span>Вид сверху</span></div><canvas id="map" width="800" height="450" aria-label="Двор, видимость камеры, радиосвязь и маршруты доставщиков"></canvas><div class="legend"><span class="key" style="--c:#215997">Автомобиль</span><span class="key" style="--c:#ad501c">Велосипедист</span><span class="key" style="--c:#21845e">Доставщики</span><span class="key" style="--c:#a95298">Радиоканал</span></div><div class="play"><button id="toggle">Пауза</button><input id="slider" type="range" min="0" value="0" aria-label="Время повтора"><output id="clock"></output></div></section>
-<aside class="side"><small>ДЕЙСТВИЕ АВТОМОБИЛЯ</small><h3 id="action"></h3><p id="why"></p><hr><small>ДИСПЕТЧЕР</small><p id="dispatch"></p><div id="kpis"></div><div class="jumps" id="jumps"></div></aside></div>
-<section class="compare"><h2>Как прошла смена</h2><p id="caption"></p><table><thead><tr><th>Сеть</th><th>Доставки</th><th>Предупреждения в срок</th><th>Карты в срок</th><th>Смена диапазона</th></tr></thead><tbody id="rows"></tbody></table></section></main>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#192f32;font:15px/1.45 system-ui,sans-serif}main{max-width:1320px;margin:auto;padding:24px clamp(14px,3vw,48px)}header,.toolbar,.play,.row,.legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #cbd4cd;padding-bottom:14px}h1{font-size:clamp(25px,3vw,40px);margin:0;letter-spacing:-.055em}h2{font-size:19px;margin:0 0 12px;letter-spacing:-.025em}.brand{font-size:12px;color:#426362;font-weight:700;letter-spacing:.12em}.toolbar{margin:16px 0}.toolbar label{display:flex;align-items:center;gap:7px;color:#485f5c}select,button{font:inherit;color:inherit;background:white;border:1px solid #c4ceca;border-radius:7px;padding:6px 10px;cursor:pointer}button:hover,select:hover{border-color:#24716a}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #2b8782}.grid{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(260px,1fr);gap:16px}.map,.side,.compare{border:1px solid #c9d0c8;border-radius:13px;overflow:hidden;background:#fff}.map{display:flex;flex-direction:column;align-self:start}.maphead{display:flex;justify-content:space-between;padding:12px 18px;font-weight:650}.maphead span:last-child{color:#617472;font-size:13px}.side{background:#163638;color:#eff8ef;padding:22px}.side small{color:#b5cfc4}.side h3{margin:12px 0 5px;font-size:22px;line-height:1.15}.side p{margin:4px 0 16px;color:#cfdfd9}.side hr{height:1px;border:0;background:#45635f;margin:16px 0}.kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #385754;padding:7px 0}.kv b{font-variant-numeric:tabular-nums}.legend{gap:12px;padding:9px 16px;font-size:12px}.key:before{content:"";display:inline-block;width:10px;height:10px;background:var(--c);border-radius:3px;margin-right:4px}canvas{width:100%;display:block;background:#e6eae0}.play{border-top:1px solid #dbe1d9;padding:10px 14px;flex-wrap:nowrap;margin-top:auto}.play button{min-width:74px;background:#184641;color:white}.play input{min-width:30px;flex:1;accent-color:#21786d}.play output{font:13px monospace;white-space:nowrap}.compare{padding:15px 20px;margin-top:14px}.compare p{margin:4px 0 10px;color:#516461;font-size:13px}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}th,td{padding:6px;border-top:1px solid #e0e6df}th{font-size:12px;color:#576e67}.jumps{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}.jumps button{font-size:12px}.side .jumps button{background:#284c49;color:#edf5ed;border-color:#59736b}@media(max-width:790px){.grid{grid-template-columns:1fr}.side{padding:16px}.compare{overflow:auto}main{padding:12px}.toolbar{gap:8px}.toolbar label{font-size:13px}}
+#source{background:#e3ede9;border-radius:16px;padding:5px 12px;font-size:14px}.connection{margin:10px 0;color:#355653}.connection summary{cursor:pointer}.connection pre{overflow:auto;background:white;padding:12px}.kv b{white-space:nowrap}</style><main><header><div><div class="brand">ДИСПЕТЧЕРСКАЯ ДВОРА</div><h1>Как распределить поток доставок</h1></div><strong id="source"></strong></header><details class="connection"><summary>Как открыть прямой эфир ROS 2?</summary><p>Сохранённый HTML показывает готовые повторы. Для прямого эфира запустите узлы двора в терминале и откройте <a href="http://127.0.0.1:8765">локальную диспетчерскую</a>. Она подключится автоматически.</p><pre>cd /home/makar/ros2-cooperative-perception
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+ros2 launch yard_sim yard.launch.py dashboard:=true rviz:=false weather:=rain</pre><p>Узел мира публикует кадры в /yard/view. Узел yard_dashboard получает их и передаёт браузеру через HTTP. Обрыв радиосвязи во дворе моделируется отдельно.</p></details>
+<div class="toolbar"><label>Сеть <select id="g"><option>6G</option><option>5G</option><option>4G</option></select></label><label>Условия <select id="w"><option value="rain">Дождь</option><option value="dry">Сухо</option><option value="outage">Обрыв связи</option></select></label><label>Доставщики <select id="n"><option>32</option><option>4</option></select></label><button id="live" hidden>Подключить ROS 2</button></div>
+<label><input type="checkbox" id="paths"> Радиолинии за последние 0,25 с</label><div class="grid"><section class="map"><div class="maphead"><span>Диспетчер распределяет маршруты</span><span>Вид сверху</span></div><canvas id="map" width="800" height="450" aria-label="Двор, видимость камеры, радиосвязь и маршруты доставщиков"></canvas><div class="maphead"><span>Самостоятельный выбор маршрутов</span><span id="baseline-score"></span></div><canvas id="baseline" width="800" height="450" aria-label="Те же заказы без диспетчера"></canvas><div class="legend"><span>┄ Контур машины только со своими датчиками</span><span>✣ Дрон</span><span>Р — ретранслятор с кабельным подключением</span><span>О — отражатель</span><span class="key" style="--c:#215997">Автомобиль</span><span class="key" style="--c:#ad501c">Велосипедист</span><span class="key" style="--c:#7351ac">Робот-доставщик</span><span class="key" style="--c:#efb444">Робот ждёт</span><span class="key" style="--c:#188458">Роботы на участке</span><span class="key" style="--c:#b16428">3+ робота на участке</span><span class="key" style="--c:#a95298">Радиоканал</span></div><div class="play"><button id="toggle">Пауза</button><input id="slider" type="range" min="0" value="0" aria-label="Время повтора"><output id="clock"></output></div></section>
+<aside class="side"><small>ДЕЙСТВИЕ АВТОМОБИЛЯ</small><h3 id="action"></h3><p id="why"></p><hr><small>ДИСПЕТЧЕР</small><p id="dispatch"></p><small>ОДНИ И ТЕ ЖЕ ЗАКАЗЫ</small><p id="routing"></p><small>СЛЕПОЙ ВЫЕЗД</small><p id="occlusion"></p><div id="kpis"></div><div class="jumps" id="jumps"></div></aside></div>
+<section class="compare"><h2>Что сеть успела передать за 24 секунды</h2><p id="caption"></p><table><thead><tr><th>Сеть</th><th>Доставки</th><th>Предупреждения в срок</th><th>Карты в срок</th><th>Карты, Мбит/с</th><th>Смена диапазона</th></tr></thead><tbody id="rows"></tbody></table><p>Мбит/с — объём карт, полученных до срока, делённый на время прогона. Все три сети обслуживают один сценарий.</p><details><summary>Как рассчитана пропускная способность?</summary><p>4G: LTE, 20 МГц, 100 ресурсных блоков. 5G: NR, 40 МГц, 106 блоков. Для обоих профилей заданы один слой, 16-QAM, кодовая скорость 0,55, 8% накладных расходов и 55% доступного ресурса. Для 6G исследуется канал 150 ГГц с полосой 200 МГц, эффективностью 2 бит/с/Гц и той же доступной долей. Его расчётный предел — 220 Мбит/с. Параметры высокочастотного профиля являются допущениями сценария.</p><p><a href="https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/14.09.00_60/ts_136101v140900p.pdf">Таблица LTE</a> · <a href="https://www.etsi.org/deliver/etsi_ts/138100_138199/138104/17.13.00_60/ts_138104v171300p.pdf">Таблица NR</a> · <a href="https://www.itu.int/pub/R-REP-M.2541-2024">Исследования диапазонов выше 100 ГГц</a></p></details></section></main>
 <script>
-const data=__DATA__,geo=data.geo,$=s=>document.getElementById(s),ctx=$('map').getContext('2d');
+const data=__DATA__,geo=data.geo,$=s=>document.getElementById(s);
+let ctx=$('map').getContext('2d');
 let frames=[],i=0,playing=true,connected=false,start=performance.now(),last=-1;
 const point=([x,y])=>[280+x*24,116-y*16];
 function line(points,color,width=2,dash=[]){ctx.beginPath();points.map(point).forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([])}
 function dot(p,r,c){const [x,y]=point(p);ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
 function rect(p,w,h,color){const [x,y]=point(p);ctx.fillStyle=color;ctx.fillRect(x-w/2,y-h/2,w,h)}
 function label(p,s,dx=8,dy=-7){const [x,y]=point(p);ctx.font='bold 13px system-ui';ctx.lineWidth=4;ctx.strokeStyle='#eef0e8';ctx.strokeText(s,x+dx,y+dy);ctx.fillStyle='#244640';ctx.fillText(s,x+dx,y+dy)}
+function vehicle(xy,angle,color){
+ const [x,y]=point(xy);ctx.save();ctx.translate(x,y);ctx.rotate(angle);
+ ctx.fillStyle='#27353b';for(const x of [-11,7])for(const y of [-15,9])ctx.fillRect(x,y,5,8);
+ ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(-10,-23,20,46,6);ctx.fill();
+ ctx.fillStyle='#a9d4df';ctx.fillRect(-8,-13,16,7);ctx.fillRect(-7,9,14,5);
+ ctx.fillStyle='#fff2ae';ctx.fillRect(-8,-21,4,3);ctx.fillRect(4,-21,4,3);ctx.restore();
+}
+function symbol(xy,icon,size){
+ const [x,y]=point(xy);ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.font=size+'px "Noto Color Emoji",system-ui';ctx.translate(x,y);if(icon==='🚴')ctx.scale(-1,1);ctx.fillText(icon,0,0);ctx.restore();
+}
 function paint(f){
 ctx.clearRect(0,0,800,450);ctx.fillStyle='#e7ebe1';ctx.fillRect(0,0,800,450);
 for(const [x,y] of [[24,27],[33,99],[724,29],[760,62],[73,346],[74,384],[685,353],[716,379],[540,328]]){ctx.fillStyle='#c4d7bb';ctx.beginPath();ctx.arc(x,y,14,0,7);ctx.fill();ctx.strokeStyle='#aec5a7';ctx.stroke()}
-line([[0,9],[0,-21]],'#aebbb8',67);line([[0,9],[0,-21]],'#d0d7d3',63);line([[0,9],[0,-21]],'#f9faf1',2,[10,10]);line([[-12,0],[22,0]],'#c2c9bf',23);line([[-12,0],[22,0]],'#e1ddcd',20);
-const P=geo.points,short=[P.start,P.fork,P.goal],detour=[P.fork,P.east,P.north,P.goal];for(const path of [short,detour])line(path,'#b7c5bd',13);
-line(short,f.closed?'#ae7970':'#4a8b80',3,[6,5]);line(detour,f.reroute?'#188458':'#93a9a0',f.reroute?5:2);
-const v=geo.van;rect([(v[0]+v[1])/2,(v[2]+v[3])/2],(v[1]-v[0])*24,(v[3]-v[2])*16,'#829391');label([-4.5,-7],'Фургон',4,0);
-if(f.link)line(f.link.points,'#a95298',3,[8,4]);line([geo.base,geo.camera],'#657879',2);
-for(const [k,name,dx,dy] of [['base','Диспетчер',9,-6],['camera','Камера',-52,17],['relay','Ретранслятор',10,-6],['reflector','Отражатель',10,17]]){dot(geo[k],5,k==='camera'?'#216c78':'#75558c');label(geo[k],name,dx,dy)}
-if(f.camera&&f.x<20)line([geo.camera,[f.x,0]],'#488c9c',1.5,[3,4]);
-if(f.t>=geo.closure){rect(geo.blocker,18,12,'#bd5141');label(geo.blocker,'Перекрытие',-35,25)}
-dot(P.goal,6,'#417753');label(P.goal,'Доставка',8,5);
-for(const [x,y,wait] of f.fleet)rect([x,y],11,10,wait?'#aa7725':'#21845e');
-if(f.x<22){dot([f.x,0],7,'#ad501c');label([f.x,0],'Велосипедист',-20,-12)}
-rect([0,f.y-1.95],36,62,'#215997');rect([0,f.y-.85],28,10,'#9cc6dc');
+line([[-1.2,9],[-1.2,-21]],'#aebbb8',150);line([[-1.2,9],[-1.2,-21]],'#8d9995',140);line([[-1.2,9],[-1.2,-21]],'#f9faf1',2,[10,10]);line([[-12,0],[22,0]],'#c2c9bf',23);line([[-12,0],[22,0]],'#e1ddcd',20);
+// Service street with two opposing lanes and a zebra crossing.
+line([[-12,-16],[22,-16]],'#83918f',86);
+line([[-12,-16],[22,-16]],'#eee7cf',2,[12,10]);
+for(let j=0;j<7;j++)rect([1.4,-13.8-j*.7],16,5,'#eeeae0');
+for(const [x0,x1,y0,y1] of geo.buildings){
+  const [x,y]=point([x0,y1]),w=(x1-x0)*24,h=(y1-y0)*16;
+  ctx.fillStyle='#a9aca3';ctx.fillRect(x+6,y+8,w,h);
+  ctx.fillStyle='#b38067';ctx.fillRect(x,y,w,h);
+  ctx.fillStyle='#d2b398';ctx.fillRect(x+4,y+4,w-8,h-12);
+  for(let dx=10;dx<w-8;dx+=19){ctx.fillStyle='#607773';ctx.fillRect(x+dx,y+h-9,10,6)}
+  ctx.fillStyle='#e7dbcb';ctx.fillRect(x+10,y+10,23,12);
 }
-const reason={'Cruise':['Едет к выезду','Автомобиль движется по маршруту.'],'Exited courtyard':['Выезд пройден','Автомобиль покинул зону пересечения.'],'Cautious approach / limited view':['Снижает скорость','Фургон ограничивает обзор.'],'Onboard brake / camera warning':['Тормозит по предупреждению','Диспетчер передал наблюдение камеры. Решение принял автомобиль.'],'Onboard brake / own sensor':['Тормозит по своим датчикам','Велосипедист попал в обзор автомобиля.'],'Onboard brake / crossing occupied':['Ждет у выезда','Локальный контроллер удерживает машину перед пересечением.']};
-function render(f){paint(f);const a=reason[f.car]||[f.car,''];$('action').textContent=a[0];$('why').textContent=a[1];$('dispatch').textContent=f.closed?'Получил наблюдение о препятствии. Объезд принят роботами: '+f.reroute+'.':f.t>=geo.closure?'Препятствие появилось. Диспетчер ожидает наблюдение.':'Прямой маршрут открыт.';const kv=[['Канал',f.net?(f.link?f.link.ghz+' ГГц · '+({direct:'напрямую',relay:'ретранслятор',reflector:'отражатель'}[f.link.path]):'доступен'):'обрыв'],['Осадки',f.rain+' мм/ч'],['Средняя ошибка после радиопоправки',f.error==null?'—':f.error.toFixed(2)+' м'],['Доставки',f.done+' / '+f.count],['Предупреждения в срок',f.alert.join(' / ')]];$('kpis').innerHTML=kv.map(([k,v])=>'<div class="kv"><span>'+k+'</span><b>'+v+'</b></div>').join('');$('clock').textContent=f.t.toFixed(1)+' / 24 с';$('slider').value=i}
-function select(){const g=$('g').value.toLowerCase(),w=$('w').value,n=$('n').value,c=data.cases[[g,w,n].join('-')];frames=c.frames;i=0;last=-1;playing=true;start=performance.now();$('slider').max=frames.length-1;$('toggle').textContent='Пауза';$('source').textContent='Повтор модели';$('caption').textContent='Итог за 24 секунды · '+n+' доставщика · '+$('w').selectedOptions[0].text+' · модельные профили';$('rows').innerHTML=['5g','6g'].map(k=>{const r=data.cases[[k,w,n].join('-')].summary;return '<tr>'+[k.toUpperCase(),r.tasks_done+' / '+n,r.delivered.warning+' / '+r.sent.warning,r.delivered.map+' / '+r.sent.map,r.switched_devices+' устр.'].map(x=>'<td>'+x+'</td>').join('')+'</tr>'}).join('');$('jumps').replaceChildren();for(const [title,t] of [['Торможение',c.summary.brake_start_s],['Объезд',c.summary.first_reroute_s],['Смена частоты',c.summary.first_switch_s]]){if(t==null)continue;const b=document.createElement('button');b.textContent=title;b.onclick=()=>seek(frames.findIndex(f=>f.t>=t+.05));$('jumps').append(b)}render(frames[0])}
+const P=geo.points;
+const density=new Map(f.occupancy.map(([a,b,n])=>[a+'/'+b,n]));
+for(const [a,b] of geo.edges){
+ const n=density.get(a+'/'+b)||0;
+ line([P[a],P[b]],'#b6c2b7',10);
+ line([P[a],P[b]],f.closed&&a==='gate'&&b==='goal'?'#aa5148':n>=3?'#b16428':n?'#438878':'#b4c6bb',n>=3?6:3);
+}
+for(const [k,name] of [['start','Склад'],['shop','Магазин'],['lobby','Подъезд'],['depot','Пункт выдачи']]){
+ dot(P[k],4,'#6a4a80');label(P[k],name,4,k==='lobby'?-5:16);
+}
+if($('paths').checked){
+ ctx.globalAlpha=.23;
+ for(const path of Object.values(f.paths))line(path,'#804175',1.5,[4,4]);
+ ctx.globalAlpha=1;
+}
+const [left,right,rear,front]=f.truck, mid=(left+right)/2, width=(right-left)*24;
+rect([mid,(rear+front)/2],width-10,(front-rear)*16,'#424f54');
+rect([mid,(rear+front-2.5)/2],width,(front-2.5-rear)*16,'#a6b0b4');
+for(let y=rear+.45;y<front-2.8;y+=.55)rect([mid,y],width-8,1,'#87969a');
+rect([mid,front-1],width-2,30,'#c57847');rect([mid,front-.55],width-12,7,'#344e5b');
+label([left,(rear+front)/2],'Фура',5,0);
+if(f.x<2){
+ const eye=[0,f.y], target=[f.x,0];
+ if(f.visible)line([eye,target],'#157053',2,[3,4]);
+ else if(f.x<right){
+   const t=right/f.x, hit=[right,eye[1]*(1-t)];
+   if(hit[1]>=rear && hit[1]<=front){line([eye,hit],'#bf603f',2,[3,4]);dot(hit,4,'#bf603f')}
+ }
+}
+if(f.link)line(f.link.points,'#a95298',3,[8,4]);line([geo.base,geo.camera],'#657879',2);
+for(const [k,name,dx,dy] of [['base','Диспетчер',9,-6],['camera','Камера',-52,17]]){dot(geo[k],5,k==='camera'?'#216c78':'#75558c');label(geo[k],name,dx,dy)}
+for(const [i,p] of geo.relays.entries()){
+ dot(p,5,'#604993');label(p,'Р'+(i+1),7,-6);
+}
+for(const [i,p] of geo.reflectors.entries()){
+ rect(p,9,4,'#a16926');label(p,'О'+(i+1),7,12);
+}
+if(f.camera&&f.x<20)line([geo.camera,[f.x,0]],'#488c9c',1.5,[3,4]);
+if(f.t>=geo.closure){rect(geo.blocker,20,9,'#ac5537');for(const dx of [-.28,0,.28])rect([geo.blocker[0]+dx,geo.blocker[1]],3,9,'#fff2bf');label(geo.blocker,'Ремонт прохода',-45,25)}
+for(const [k,title] of [['goal','Дом А'],['clinic','Клиника'],['house','Дом Б']]){dot(P[k],5,'#417753');label(P[k],title,5,-7)}
+for(const [x,y,wait] of f.fleet){
+  const [cx,cy]=point([x,y]);
+  ctx.fillStyle='#293044';
+  for(const offset of [-5,3])ctx.fillRect(cx+offset,cy-7,3,14);
+  ctx.fillStyle=wait?'#efb444':'#7351ac';
+  ctx.fillRect(cx-7,cy-5,14,10);
+  ctx.strokeStyle='white';ctx.lineWidth=1;ctx.strokeRect(cx-7,cy-5,14,10);
+  ctx.fillStyle='white';ctx.fillRect(cx-3,cy-2,6,4);
+}
+
+if(f.x<22){symbol([f.x,0],'🚴',23);label([f.x,0],'Велосипедист',-20,-12)}
+if(Math.abs(f.y-f.local.y)>.15){
+ const [cx,cy]=point([0,f.local.y-1.95]);ctx.save();ctx.strokeStyle='#a64923';ctx.lineWidth=2;ctx.setLineDash([4,3]);ctx.strokeRect(cx-12,cy-30,24,60);ctx.restore();
+}
+vehicle([0,f.y-1.95],0,'#236ba4');
+for(const [name,xy] of Object.entries(f.traffic)){
+ if(name.startsWith('drone')){
+  const [x,y]=point(xy);ctx.save();ctx.translate(x,y);ctx.strokeStyle='#394858';ctx.lineWidth=2;
+  for(const dx of [-8,8])for(const dy of [-6,6]){
+   ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(dx,dy);ctx.stroke();
+   ctx.beginPath();ctx.ellipse(dx,dy,5,3,0,0,Math.PI*2);ctx.stroke();
+  }
+  ctx.fillStyle='#e3ac4d';ctx.fillRect(-3,-5,6,10);ctx.restore();
+ }else vehicle(xy,name.startsWith('taxi')?-Math.PI/2:Math.PI/2,name.startsWith('taxi')?'#edb835':'#c56854');
+}
+}
+const reason={'Cruise':['Едет к выезду','Автомобиль движется по маршруту.'],'Exited courtyard':['Выезд пройден','Автомобиль покинул зону пересечения.'],'Cautious approach / limited view':['Снижает скорость','Полуприцеп закрывает обзор выезда.'],'Onboard brake / camera warning':['Тормозит по предупреждению','Диспетчер передал наблюдение камеры. Решение принял автомобиль.'],'Onboard brake / own sensor':['Тормозит по своим датчикам','Велосипедист попал в обзор автомобиля.'],'Onboard brake / crossing occupied':['Ждет у выезда','Локальный контроллер удерживает машину перед пересечением.']};
+function weatherOverlay(f){
+ if(f.rain<=0)return;
+ ctx.save();ctx.fillStyle='rgba(80,110,145,.07)';ctx.fillRect(0,0,800,450);
+ ctx.strokeStyle='rgba(46,108,164,.45)';ctx.lineWidth=1.2;ctx.beginPath();
+ for(let j=0;j<Math.round(f.rain*1.8);j++){
+  const x=(j*137.5+f.t*37)%820-10,y=(j*79.3+f.t*245)%470-10;
+  ctx.moveTo(x,y);ctx.lineTo(x-4,y+12);
+ }ctx.stroke();ctx.restore();
+}
+function render(f){
+ ctx=$('map').getContext('2d');paint(f);weatherOverlay(f);
+ ctx=$('baseline').getContext('2d');
+ paint({...f,fleet:f.baseline_fleet,occupancy:f.baseline_occupancy,paths:{},link:null,closed:false});
+ weatherOverlay(f);
+ ctx=$('map').getContext('2d');
+ $('baseline-score').textContent=f.alone+' / '+f.count+' доставок · '+f.alone_wait.toFixed(1)+' робот·с ожидания';
+
+
+ $('routing').textContent='С диспетчером: '+f.done+' доставок, '+f.waited.toFixed(1)+' робот·с ожидания. Самостоятельно: '+f.alone+' доставок, '+f.alone_wait.toFixed(1)+' робот·с. Суммируем время ожидания всех роботов.';
+
+ const seconds=t=>t==null?'ещё не началось':t.toFixed(2)+' с';
+ $('occlusion').textContent=(f.visible?'Датчик машины видит велосипедиста. ':f.x<2?'Велосипедист вне обзора машины. ':'Велосипедист проехал. ')+
+ 'Начало торможения по опасности: в этом прогоне — '+seconds(f.brake)+', только со своими датчиками — '+seconds(f.local.brake)+'.';
+ if(f.margin!=null && f.local.margin!=null)$('occlusion').textContent+=' Расчётный запас для остановки: '+f.margin.toFixed(2)+' м и '+f.local.margin.toFixed(2)+' м соответственно.';
+const a=reason[f.car]||[f.car,''];$('action').textContent=a[0];$('why').textContent=a[1];$('dispatch').textContent=f.closed?'Робот сообщил о ремонте прохода. Новый маршрут приняли: '+f.reroute+'.':f.t>=geo.closure?'Начался ремонт. Диспетчер ожидает сообщение с места.':'Учитывает занятость участков и маршруты остальных роботов.';const kv=[['Канал',f.net?(f.link?f.link.ghz+' ГГц · '+({direct:'напрямую',relay:'ретранслятор',reflector:'отражатель'}[f.link.path]):'доступен'):'обрыв'],['Активные радиолинии',Object.keys(f.paths).length],['Карты в срок',(f.maps[0]||0)+' / '+f.maps[1]],['Осадки',f.rain+' мм/ч'],['Средняя ошибка после радиопоправки',f.error==null?'—':f.error.toFixed(2)+' м'],['Доставки',f.done+' / '+f.count],['Предупреждения в срок',f.alert.join(' / ')]];$('kpis').innerHTML=kv.map(([k,v])=>'<div class="kv"><span>'+k+'</span><b>'+v+'</b></div>').join('');$('clock').textContent=f.t.toFixed(1)+' / 24 с';$('slider').value=i}
+function select(){const g=$('g').value.toLowerCase(),w=$('w').value,n=$('n').value,c=data.cases[[g,w,n].join('-')];frames=c.frames;i=0;last=-1;playing=true;start=performance.now();$('slider').max=frames.length-1;$('toggle').textContent='Пауза';$('source').textContent='Записанный прогон · повтор';$('caption').textContent='Итог за 24 секунды · '+n+' доставщика · '+$('w').selectedOptions[0].text+' · модельные профили';$('rows').innerHTML=['4g','5g','6g'].map(k=>{const r=data.cases[[k,w,n].join('-')].summary;return '<tr>'+[k.toUpperCase(),r.tasks_done+' / '+n,(r.delivered.warning||0)+' / '+r.sent.warning,(r.delivered.map||0)+' / '+r.sent.map,r.map_mbps.toFixed(1),r.switched_devices+' устр.'].map(x=>'<td>'+x+'</td>').join('')+'</tr>'}).join('');$('jumps').replaceChildren();for(const [title,t] of [['Торможение',c.summary.brake_start_s],['Обзор открылся',c.summary.local_only.sight],['Объезд',c.summary.first_reroute_s],['Смена частоты',c.summary.first_switch_s]]){if(t==null)continue;const b=document.createElement('button');b.textContent=title;b.onclick=()=>seek(frames.findIndex(f=>f.t>=t+.05));$('jumps').append(b)}render(frames[0])}
+$('paths').onchange=()=>{if(!connected)render(frames[i])};
 function seek(index){i=Math.max(0,Math.min(frames.length-1,index));playing=false;$('toggle').textContent='Пуск';render(frames[i])}
 $('toggle').onclick=()=>{if(i===frames.length-1)i=0;playing=!playing;start=performance.now()-frames[i].t*1000;$('toggle').textContent=playing?'Пауза':'Пуск'};$('slider').oninput=e=>seek(+e.target.value);for(const k of ['g','w','n'])$(k).onchange=select;
 function tick(ts){if(playing&&!connected){const t=(ts-start)/1000;while(i+1<frames.length&&frames[i+1].t<=t)i++;if(i!==last){render(frames[i]);last=i}if(i===frames.length-1)seek(i)}requestAnimationFrame(tick)}select();requestAnimationFrame(tick);
-if(data.live){$('live').hidden=false;$('live').onclick=()=>{connected=!connected;for(const k of ['g','w','n','toggle','slider'])$(k).disabled=connected;$('jumps').hidden=connected;document.querySelector('.compare').hidden=connected;$('live').textContent=connected?'Открыть повторы':'Подключить ROS 2';if(!connected)select();else {$('source').textContent='Ожидание ROS 2';ctx.clearRect(0,0,800,450);for(const k of ['action','why','dispatch','kpis','clock'])$(k).textContent=''}};setInterval(async()=>{if(!connected)return;try{const f=await(await fetch('/live')).json();if(f&&connected){$('source').textContent='ROS 2 · '+f.mode.toUpperCase()+' · '+f.count+' роботов';render(f)}}catch{$('source').textContent='Связь с ROS 2 прервана'}},160);$('live').click()}
+if(data.live){$('live').hidden=false;$('live').onclick=()=>{connected=!connected;for(const k of ['g','w','n','toggle','slider'])$(k).disabled=connected;$('jumps').hidden=connected;document.querySelector('.compare').hidden=connected;$('live').textContent=connected?'Открыть повторы':'Вернуться в прямой эфир';if(!connected)select();else {$('source').textContent='Ожидаем первый кадр из /yard/view';ctx.clearRect(0,0,800,450);for(const k of ['action','why','dispatch','kpis','clock','occlusion','routing'])$(k).textContent=''}};setInterval(async()=>{if(!connected)return;try{const f=await(await fetch('/live')).json();if(f&&connected){$('g').value=f.mode.toUpperCase();$('w').value=f.weather;$('n').value=String(f.count);$('source').textContent=(f.t>=24?'ROS 2 · прогон завершён · ':'Прямой эфир ROS 2 · ')+f.mode.toUpperCase()+' · '+f.count+' роботов';render(f)}}catch{$('source').textContent='Связь с ROS 2 прервана'}},160);$('live').click()}
 </script></html>

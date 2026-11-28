@@ -3,13 +3,20 @@ import argparse
 import json
 from pathlib import Path
 
-from .scene import BASE, BLOCKER, CAMERA, CLOSURE_TIME, REFLECTOR, RELAY, VAN, WAYPOINTS
+from .scene import RELAYS, REFLECTORS, EDGES, truck_bounds, BUILDINGS, city_traffic, BASE, BLOCKER, CAMERA, CLOSURE_TIME, REFLECTOR, RELAY, TRUCK, WAYPOINTS
 
 
 def frame(world, state):
     link = state.get("link")
     recent = link and world.now - link["at"] < .45
-    return dict(t=world.now, y=round(world.car_y, 2), x=round(world.cyclist[0], 2),
+    baseline_fleet = [[round(r.xy[0],2), round(r.xy[1],2), int(r.waiting)]
+                      for r in world.independent if r.started and not r.done]
+    from collections import Counter
+    occupied = Counter((r.anchor,r.next_point) for r in world.independent
+                       if r.started and not r.done and r.next_point)
+    return dict(baseline_fleet=baseline_fleet, baseline_occupancy=[[a,b,n] for (a,b),n in occupied.items()],
+                truck=truck_bounds(world.now), occupancy=state["occupancy"],
+                alone=state["baseline_done"], waited=state["fleet_wait_s"], alone_wait=state["baseline_wait_s"], local=state["local_only"], brake=world.first_brake, margin=world.stop_margin, traffic=city_traffic(world.now), paths=state["paths"], mbps=state["map_mbps"], t=world.now, y=round(world.car_y, 2), x=round(world.cyclist[0], 2),
                 fleet=[[round(r.xy[0], 2), round(r.xy[1], 2), int(r.waiting)]
                        for r in world.robots if r.started and not r.done],
                 car=world.car_reason, visible=world.local_sees(), camera=world.camera_sees(),
@@ -25,7 +32,7 @@ def page(live=False):
     from .compare import simulate
     cases = {}
     for count in (4, 32):
-        for generation in ("5g", "6g"):
+        for generation in ("4g", "5g", "6g"):
             for weather in ("dry", "rain", "outage"):
                 frames = []
                 def capture(world, state):
@@ -33,7 +40,7 @@ def page(live=False):
                         frames.append(frame(world, state))
                 summary = simulate(generation, weather, count, 1, record=capture)
                 cases[f"{generation}-{weather}-{count}"] = dict(frames=frames, summary=summary)
-    geometry = dict(base=BASE, camera=CAMERA, reflector=REFLECTOR, relay=RELAY, van=VAN,
+    geometry = dict(relays=RELAYS, reflectors=REFLECTORS, edges=EDGES, buildings=BUILDINGS, base=BASE, camera=CAMERA, reflector=REFLECTOR, relay=RELAY, truck=TRUCK,
                     blocker=BLOCKER, closure=CLOSURE_TIME, points=WAYPOINTS)
     template = Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8")
     return template.replace("__DATA__", json.dumps(dict(cases=cases, geo=geometry, live=live),
