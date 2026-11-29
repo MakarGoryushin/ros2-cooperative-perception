@@ -9,8 +9,8 @@ from .scene import DURATION
 from .world import World
 
 
-def simulate(generation, weather, robots, seed, rain_rate=60.0, map_rate=5.0, record=None, **radio_options):
-    world = World(robots, seed, map_rate)
+def simulate(generation, weather, robots, seed, rain_rate=60.0, map_rate=5.0, record=None, cars=7, drones=2, pedestrians=12, cyclists=2, **radio_options):
+    world = World(robots, seed, map_rate, cars, drones, pedestrians, cyclists)
     network = Network(generation, weather, rain_rate, seed=seed, **radio_options)
     dispatcher = Dispatcher()
     while world.now < DURATION:

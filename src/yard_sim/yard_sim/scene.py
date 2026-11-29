@@ -29,17 +29,35 @@ CLOSURE_TIME = 1.65
 BUILDINGS = ((4, 12, -12, -7), (-11, -6, -11, -5), (10, 20, 2, 6), (16,20,-12,-7), (-11,-7,-3,-.8), (3.4,7.8,3,5.8))
 
 
-def city_traffic(now):
-    # Two cars travel on opposite lanes of the service road. Drones fly survey loops.
-    return {
-        "sedan_2": (-18 + now * 1.32, -14.4),
-        "sedan_3": (-25 + now * 1.32, -14.4),
-        "taxi_2": (28 - now * .95, -17.6),
-        "sedan": (-11 + now * 1.32, -14.4),
-        "taxi": (21 - now * .95, -17.6),
-        "drone_1": (8 + 5 * math.cos(now * .25), -3 + 2 * math.sin(now * .25)),
-        "drone_2": (-5 + 3 * math.cos(now * .22), 3 + 2 * math.sin(now * .22)),
-    }
+def city_traffic(now, cars=7, drones=2):
+    result = {}
+    # Release from the two street entrances, at least 7 m between cars in each lane.
+    for i in range(cars - 2):
+        direction = 1 if i % 2 == 0 else -1
+        x = (-11 + now * 5. - (i // 2) * 7) if direction == 1 else (21 - now * 5. + (i // 2) * 7)
+        if -13 <= x <= 23:
+            result[f'{"sedan" if direction == 1 else "taxi"}_{i}'] = (x, -14.4 if direction == 1 else -17.6)
+    for i in range(drones):
+        center = (8., -3.) if i % 2 == 0 else (-5., 3.)
+        angle = now * .22 + (i // 2) * 1.6
+        result[f'drone_{i}'] = (center[0] + 3 * math.cos(angle), center[1] + 1.3 * math.sin(angle))
+    return result
+
+
+def pedestrian_positions(now, count):
+    # Enter the pavement at the depot and residential entrance in two separated lanes.
+    positions = []
+    for i in range(count):
+        distance = now * 1.2 - (i // 2) * 1.4
+        if 0 <= distance <= 13:
+            positions.append((2 + distance if i % 2 == 0 else 15 - distance,
+                              .65 if i % 2 == 0 else 1.15))
+    return positions
+
+
+def cyclist_positions(now, count):
+    return [(-12 + 2.8 * now - i * 4, 0.) for i in range(count)
+            if -12 <= -12 + 2.8 * now - i * 4 <= 22]
 
 
 def truck_bounds(now):

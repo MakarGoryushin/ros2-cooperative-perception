@@ -34,7 +34,11 @@ class WorldNode(Node):
         self.output = self.declare_parameter("output", "").value
         if speed <= 0:
             raise ValueError("speed must be positive")
-        self.world = World(robots, seed, rate)
+        counts = {name: self.declare_parameter(name, default).value
+                  for name, default in (("cars",7),("drones",2),("pedestrians",12),("cyclists",2))}
+        self.world = World(robots, seed, rate, **counts)
+        self.pending_config = None
+        self.create_subscription(String, "/yard/control", self.configure, 10)
         self.out = self.create_publisher(String, "/yard/tx", STEP_QOS)
         self.state_out = self.create_publisher(String, "/yard/state", STEP_QOS)
         self.view = self.create_publisher(String, "/yard/view", STEP_QOS)
@@ -49,7 +53,28 @@ class WorldNode(Node):
             target.parent.mkdir(parents=True, exist_ok=True)
             self.trace = target.with_suffix(".jsonl").open("w", encoding="utf-8")
 
+    def configure(self, raw):
+        from .dashboard import validate_config
+        try:
+            self.pending_config = validate_config(json.loads(raw.data))
+        except (ValueError, TypeError, KeyError):
+            self.get_logger().error("Invalid simulation configuration")
+
     def request(self):
+        if not self.awaiting and self.pending_config is not None:
+            config = self.pending_config
+            self.pending_config = None
+            if self.trace:
+                self.trace.close()
+                self.trace = None
+            self.world = World(config["robots"], config["seed"], cars=config["cars"],
+                               drones=config["drones"], pedestrians=config["pedestrians"], cyclists=config["cyclists"])
+            self.world.run_id = config["run_id"]
+            request = self.world.request()
+            request["reset"] = config
+            self.awaiting = True
+            publish(self.out, request)
+            return
         if not self.awaiting and self.world.now < DURATION:
             self.awaiting = True
             publish(self.out, self.world.request())
@@ -108,10 +133,13 @@ class RadioNode(Node):
     def step(self, raw):
         request = json.loads(raw.data)
         now = request["t"]
+        config = request.get("reset")
+        if config:
+            self.model = Network(config["generation"], config["weather"], seed=config["seed"])
         self.model.enqueue(request["messages"])
         local, edge, fixes = self.model.step(now, request["endpoints"])
         self.pending = dict(t=now, local=local, fixes=fixes)
-        publish(self.edge_tx, dict(t=now, messages=edge))
+        publish(self.edge_tx, dict(t=now, messages=edge, reset=bool(config)))
 
     def completed_step(self, raw):
         edge = json.loads(raw.data)
@@ -132,6 +160,8 @@ class DispatcherNode(Node):
 
     def step(self, raw):
         data = json.loads(raw.data)
+        if data.get("reset"):
+            self.model = Dispatcher()
         outgoing = self.model.receive(data["t"], data["messages"])
         publish(self.out, dict(t=data["t"], messages=outgoing, dispatcher=self.model.state()))
 

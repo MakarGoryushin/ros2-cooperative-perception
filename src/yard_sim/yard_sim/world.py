@@ -5,7 +5,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from .scene import BLOCKER, CAMERA, CLOSURE_TIME, DT, DURATION, ORIGINS, route, WAYPOINTS, city_traffic, hits_obstacle, packet
+from .scene import BLOCKER, CAMERA, CLOSURE_TIME, DT, DURATION, ORIGINS, route, WAYPOINTS, city_traffic, hits_obstacle, packet, pedestrian_positions, cyclist_positions
 
 CAR_BRAKING = 5.0
 CAR_CRUISE = 20.0 / 3.6
@@ -37,7 +37,8 @@ class Robot:
 
 
 class PassengerCar:
-    def __init__(self):
+    def __init__(self, cyclists=1):
+        self.cyclist_count = cyclists
         self.tick = 0
         self.car_y, self.v = -15.0, CAR_CRUISE
         self.car_warning = None
@@ -55,10 +56,11 @@ class PassengerCar:
         return (-12.0 + 2.8 * self.now, 0.0)
 
     def camera_sees(self):
-        return math.dist(CAMERA, self.cyclist) <= 18.0 and not hits_obstacle(CAMERA, self.cyclist, self.now)
+        return self.cyclist_count > 0 and math.dist(CAMERA, self.cyclist) <= 18.0 and not hits_obstacle(CAMERA, self.cyclist, self.now)
 
     def local_sees(self):
-        return abs(self.cyclist[0]) <= 16.0 and not hits_obstacle((0.0, self.car_y), self.cyclist, self.now)
+        return any(abs(point[0]) <= 16.0 and not hits_obstacle((0.0,self.car_y),point,self.now)
+                   for point in cyclist_positions(self.now,self.cyclist_count))
 
     def update_car(self):
         now, initial_y, initial_v = self.now, self.car_y, self.v
@@ -66,12 +68,16 @@ class PassengerCar:
         if local and self.first_local is None:
             self.first_local = now
         horizon = max(0.0, -initial_y / max(initial_v, 2.0))
+        # Gap acceptance includes the rear of the accelerating car clearing the crossing.
+        crossing_time = max(1.0, math.sqrt(2.0 * max(0.0, 4.7 - initial_y) / 1.5))
         warning = self.car_warning
         # Reserve space for a target that will overlap the lane while the car occupies it.
-        local_risk = local and self.cyclist[0] < 1.4 and self.cyclist[0] + 2.8 * (horizon + 1.0) > -1.4
+        local_risk = any(point[0] < 1.4 and point[0]+2.8*(horizon+crossing_time) > -1.4
+                         and not hits_obstacle((0.,initial_y),point,now)
+                         for point in cyclist_positions(now,self.cyclist_count))
         remote_risk = bool(warning and now - warning["observed"] <= .3
                            and warning["x"] + warning["vx"] * (now - warning["observed"]) < 1.4
-                           and warning["x"] + warning["vx"] * (now - warning["observed"] + horizon + 1.0) > -1.4)
+                           and warning["x"] + warning["vx"] * (now - warning["observed"] + horizon + crossing_time) > -1.4)
         clear_view = not hits_obstacle((0.0, initial_y), (-5.6, 0.0), self.now)
         speed = CAR_CRUISE
         reason = "Cruise"
@@ -80,9 +86,10 @@ class PassengerCar:
             if initial_y > CAUTION_LINE_Y:
                 speed = math.sqrt(2.0 * 2.2 * max(0.0, STOP_LINE_Y - initial_y))
             reason = "Onboard brake / camera warning" if remote_risk and not local_risk else "Onboard brake / own sensor"
-        elif initial_y <= STOP_LINE_Y and not clear_view:
+        elif initial_y <= 0.0 and not clear_view:
             # Slow before the blind edge and wait there while the crossing is occupied.
-            speed = min(1.5 + max(0.0, CAUTION_LINE_Y - initial_y), speed)
+            speed = min(1.5 + max(0.0, CAUTION_LINE_Y - initial_y), speed,
+                        math.sqrt(2.0 * 2.2 * max(0.0, STOP_LINE_Y - initial_y)))
             reason = "Cautious approach / limited view"
         if initial_y < .4 and (local_risk or remote_risk) and initial_y > STOP_LINE_Y:
             speed = 0.0
@@ -99,26 +106,35 @@ class PassengerCar:
         if self.car_y >= 6.4:
             reason = "Exited courtyard"
         self.car_reason = reason
-        self.contact |= abs(self.cyclist[0] + 2.8 * DT) <= 1.2 and -.35 <= self.car_y <= 4.7
+        self.contact |= any(abs(x)<=1.2 and -.35<=self.car_y<=4.7
+                            for x, _ in cyclist_positions(now+DT,self.cyclist_count))
 
 
 class World(PassengerCar):
-    def __init__(self, robots=32, seed=1, map_rate=5.0):
-        if not 1 <= robots <= 80 or map_rate not in (1.0, 2.0, 5.0, 10.0):
-            raise ValueError("robots must be between 1 and 80; map_rate must be 1, 2, 5 or 10")
+    def __init__(self, robots=32, seed=1, map_rate=5.0, cars=7, drones=2, pedestrians=12, cyclists=2):
+        if not 0 <= robots <= 80 or map_rate not in (1.0, 2.0, 5.0, 10.0):
+            raise ValueError("robots must be between 0 and 80; map_rate must be 1, 2, 5 or 10")
+        if not (2 <= cars <= 30 and 0 <= drones <= 8 and 0 <= pedestrians <= 40 and 0 <= cyclists <= 16):
+            raise ValueError("Participant counts are outside the supported range")
+        self.seed = seed
+        self.cars, self.drones, self.pedestrians = cars, drones, pedestrians
+        self.events = []
+        self.run_id = "initial"
+        self.baseline_repair_seen = None
         self.robots = []
         for i in range(robots):
             origin = ORIGINS[i % len(ORIGINS)]
             xy = WAYPOINTS[origin]
             destination = ("goal", "clinic", "house")[i % 3]
-            self.robots.append(Robot(f"rover_{i:02}", i * .46, xy, origin,
+            departure_gap = min(.46, 12. / max(1, robots - 1))
+            self.robots.append(Robot(f"rover_{i:02}", i * departure_gap, xy, origin,
                                      route(origin, set(), {}, destination), estimate=xy, destination=destination))
         self.independent = deepcopy(self.robots)
         self.by_name = {robot.name: robot for robot in self.robots}
         self.map_ticks = round(1.0 / (map_rate * DT))
         self.random = random.Random(seed)
-        super().__init__()
-        self.local_only = PassengerCar()
+        super().__init__(cyclists)
+        self.local_only = PassengerCar(cyclists)
         self.first_camera = self.first_reroute = None
         self.rerouted = set()
         self.fixes_used = 0
@@ -139,7 +155,7 @@ class World(PassengerCar):
                 observed_x = self.cyclist[0] + self.random.gauss(0.0, .04)
                 data = dict(x=round(observed_x, 3), vx=2.8, observed=now)
                 messages.append(packet("camera_track", "camera", "dispatcher", now, 0, .1, data))
-        for i, (name, xy) in enumerate(city_traffic(now).items()):
+        for i, (name, xy) in enumerate(city_traffic(now, self.cars, self.drones).items()):
             if self.tick % self.map_ticks == i % self.map_ticks:
                 side = 600 if name.startswith("drone") else 200
                 data = dict(grid=[side, side], xy=xy, observed=now)
@@ -165,7 +181,7 @@ class World(PassengerCar):
 
     def request(self):
         return dict(t=self.now, messages=self.outbound(),
-                    endpoints={**city_traffic(self.now), "car": (0.0, self.car_y),
+                    endpoints={**city_traffic(self.now, self.cars, self.drones), "car": (0.0, self.car_y),
                                **{robot.name: robot.xy for robot in self.robots if robot.started and not robot.done}})
 
     def receive(self, reply):
@@ -184,6 +200,9 @@ class World(PassengerCar):
                 if replacement[1] != robot.next_point and math.dist(robot.xy, WAYPOINTS[robot.anchor]) > .09:
                     continue
                 robot.plan = replacement
+                self.events.append(dict(t=now, robot=robot.name, path=replacement,
+                                        reason="Обход наблюдаемого ремонта" if self.last_dispatcher.get("blocked") else "Распределение прогнозируемой нагрузки"))
+                self.events = self.events[-12:]
                 self.rerouted.add(robot.name)
                 if self.first_reroute is None:
                     self.first_reroute = now
@@ -207,6 +226,13 @@ class World(PassengerCar):
 
     def update_robots(self, fleet):
         now = self.now
+        people = pedestrian_positions(now, self.pedestrians)
+        if fleet is self.independent:
+            if self.baseline_repair_seen is None and any(r.knows_repair for r in fleet):
+                self.baseline_repair_seen = now
+            if self.baseline_repair_seen is not None and now - self.baseline_repair_seen >= 5.:
+                for r in fleet:
+                    r.knows_repair = True
         priority = {}
         for r in fleet:
             target = r.next_point
@@ -251,7 +277,8 @@ class World(PassengerCar):
                          and math.dist(next_xy, other.xy) < .52
                          and math.dist(next_xy, other.xy) < math.dist(robot.xy, other.xy) - 1e-8
                          for other in fleet)
-            robot.waiting = obstruction or nearby
+            pedestrian_block = any(math.dist(next_xy, p) < .55 for p in people)
+            robot.waiting = obstruction or nearby or pedestrian_block
             if robot.waiting:
                 robot.waited += DT
                 continue
@@ -274,6 +301,8 @@ class World(PassengerCar):
     def state(self):
         occupancy = Counter((r.anchor,r.next_point) for r in self.robots if r.started and not r.done and r.next_point)
         result = {
+            "run_id": self.run_id,
+            "events": self.events,
             "occupancy": [[a,b,n] for (a,b),n in occupancy.items() if a != b],
             "baseline_done": sum(r.done for r in self.independent),
             "baseline_wait_s": round(sum(r.waited for r in self.independent),2),

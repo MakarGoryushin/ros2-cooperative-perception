@@ -10,6 +10,7 @@ from pathlib import Path
 
 def generate_launch_description():
     defaults = {
+        "cars": "12", "drones": "3", "pedestrians": "12", "cyclists": "2",
         "generation": "6g", "weather": "dry", "robots": "32", "seed": "1",
         "speed": "1.0", "rain_rate": "60.0", "map_rate": "5.0", "rviz": "true",
         "reflector": "true", "relay": "true", "positioning": "true", "output": "", "dashboard": "false", "dashboard_port": "8765",
@@ -27,6 +28,7 @@ def generate_launch_description():
             **{name: value(name, bool) for name in ("relay", "reflector", "positioning")},
         }]),
         Node(package="yard_sim", executable="world", output="screen", parameters=[{
+            **{name: value(name, int) for name in ("cars", "drones", "pedestrians", "cyclists")},
             "robots": value("robots", int), "seed": value("seed", int),
             "speed": value("speed", float), "map_rate": value("map_rate", float),
             "output": value("output"),
