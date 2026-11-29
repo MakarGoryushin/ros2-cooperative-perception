@@ -15,7 +15,7 @@
 <div class="layout">
 <section class="mapcard">
 <div class="bar"><strong id="scene-title">Диспетчер распределяет маршруты</strong><label><input type="checkbox" id="paths"> Радиолинии</label><button id="zoom" aria-pressed="false">Переход крупно</button></div>
-<canvas id="map" width="800" height="450" aria-label="Городской квартал, участники и выбранный маршрут"></canvas>
+<canvas id="map" width="800" height="540" aria-label="Городской квартал, участники и выбранный маршрут"></canvas>
 <div class="legend">Фиолетовый — доставщик · жёлтый — ожидание · оранжевый участок — 3+ робота · Р — ретранслятор · О — отражатель</div>
 <div class="play"><button id="toggle">Пауза</button><input id="slider" type="range" min="0" max="0" value="0" aria-label="Время прогона"><output id="clock">0 / 24 с</output></div>
 <div class="stats"><div class="stat"><b id="done">—</b><span>доставок выполнено</span></div><div class="stat"><b id="waiting">—</b><span>роверов ждут на маршруте</span></div><div class="stat"><b id="wait">—</b><span>робот·с ожидания на маршруте</span></div></div>
@@ -66,7 +66,7 @@ function symbol(xy,icon,size){
  ctx.font=size+'px "Noto Color Emoji",system-ui';ctx.translate(x,y);if(icon==='🚴')ctx.scale(-1,1);ctx.fillText(icon,0,0);ctx.restore();
 }
 function paint(f,route){
-ctx.clearRect(0,0,800,450);ctx.fillStyle='#e7ebe1';ctx.fillRect(0,0,800,450);
+ctx.clearRect(0,0,800,540);ctx.fillStyle='#e7ebe1';ctx.fillRect(0,0,800,540);
 for(const [x,y] of [[24,27],[33,99],[724,29],[760,62],[73,346],[74,384],[685,353],[716,379],[540,328]]){ctx.fillStyle='#c4d7bb';ctx.beginPath();ctx.arc(x,y,14,0,7);ctx.fill();ctx.strokeStyle='#aec5a7';ctx.stroke()}
 const [roadX,roadWidth]=geo.courtyard_road, road=[[roadX,9],[roadX,-21]];
 line(road,'#aebbb8',roadWidth*24);line(road,'#8d9995',roadWidth*24-10);line(road,'#f9faf1',2,[10,10]);
@@ -85,7 +85,14 @@ for(const x of [-9,-5,4,10,18]){
 // Service street with two opposing lanes and a zebra crossing.
 line([[-12,-16],[22,-16]],'#83918f',86);
 line([[-12,-16],[22,-16]],'#eee7cf',2,[12,10]);
-for(let j=0;j<7;j++)rect([1.4,-13.8-j*.7],16,5,'#eeeae0');
+// A second full-width street lies south of the junction; connectors are grade-separated.
+line([[-12,-23],[22,-23]],'#83918f',86);
+line([[-12,-23],[22,-23]],'#eee7cf',2,[12,10]);
+for(const x of [1.8,21]){
+ line([[x,-14.4],[x,-21.4]],'#697978',42);
+ line([[x,-14.4],[x,-21.4]],'#8d9d99',34);
+ line([[x,-14.4],[x,-21.4]],'#eee7cf',1.5,[8,10]);
+}
 for(const [x0,x1,y0,y1] of geo.buildings){
   const [x,y]=point([x0,y1]),w=(x1-x0)*24,h=(y1-y0)*16;
   ctx.fillStyle='#a9aca3';ctx.fillRect(x+6,y+8,w,h);
@@ -99,8 +106,9 @@ const density=new Map(f.occupancy.map(([a,b,n])=>[a+'/'+b,n]));
 for(const [a,b] of geo.edges){
  const n=density.get(a+'/'+b)||0;
  line([P[a],P[b]],'#b6c2b7',10);
- line([P[a],P[b]],f.closed&&a==='gate'&&b==='goal'?'#aa5148':n>=3?'#b16428':n?'#438878':'#b4c6bb',n>=3?6:3);
+ line([P[a],P[b]],f.closed&&a==='gate'&&b==='goal'?'#aa5148':f.slow_zone&&f.closed&&a==='fork'&&b==='gate'?'#dd9341':n>=3?'#b16428':n?'#438878':'#b4c6bb',n>=3?6:3);
 }
+if(!f.closed){dot([-.3,-1.2],6,f.signal_robot_green?'#328c64':'#c65445');label([-.3,-1.2],'Светофор',8,-10)}
 for(const [k,name] of [['start','Склад'],['shop','Магазин'],['lobby','Подъезд'],['depot','Пункт выдачи']]){
  dot(P[k],4,'#6a4a80');label(P[k],name,4,k==='lobby'?-5:16);
 }
@@ -134,6 +142,7 @@ for(const [i,p] of geo.reflectors.entries()){
 }
 if(f.camera&&f.x<20)line([geo.camera,[f.x,0]],'#488c9c',1.5,[3,4]);
 if(f.t>=geo.closure){rect(geo.blocker,20,9,'#ac5537');for(const dx of [-.28,0,.28])rect([geo.blocker[0]+dx,geo.blocker[1]],3,9,'#fff2bf');label(geo.blocker,'Ремонт прохода',-45,25)}
+if(f.street_incident){rect([14,-14.4],25,15,'#bd4e37');label([14,-14.4],'ДТП',-12,-16)}
 for(const [k,title] of [['goal','Дом А'],['clinic','Клиника'],['house','Дом Б']]){dot(P[k],5,'#417753');label(P[k],title,5,-7)}
 if(route)line(route,mode==='managed'?'#135fa8':'#c85b26',3,[5,4]);
 for(const [x,y,wait] of f.fleet){
@@ -160,12 +169,19 @@ for(const [name,xy] of Object.entries(f.traffic)){
    ctx.beginPath();ctx.ellipse(dx,dy,5,3,0,0,Math.PI*2);ctx.stroke();
   }
   ctx.fillStyle='#e3ac4d';ctx.fillRect(-3,-5,6,10);ctx.restore();
- }else vehicle(xy,name.startsWith('taxi')?-Math.PI/2:Math.PI/2,name.startsWith('taxi')?'#edb835':'#c56854');
+ }else {
+  let angle=name.startsWith('taxi')?-Math.PI/2:Math.PI/2;
+  if(mode==='managed'&&name.startsWith('sedan')&&xy[1]<-14.5&&xy[1]>-21.3){
+   if(Math.abs(xy[0]-1.8)<.05)angle=Math.PI;
+   if(Math.abs(xy[0]-21)<.05)angle=0;
+  }
+  vehicle(xy,angle,name.startsWith('taxi')?'#edb835':'#c56854');
+ }
 }
 }
 function weatherOverlay(f){
  if(f.rain<=0)return;
- ctx.save();ctx.fillStyle='rgba(80,110,145,.07)';ctx.fillRect(0,0,800,450);
+ ctx.save();ctx.fillStyle='rgba(80,110,145,.07)';ctx.fillRect(0,0,800,540);
  ctx.strokeStyle='rgba(46,108,164,.45)';ctx.lineWidth=1.2;ctx.beginPath();
  for(let j=0;j<Math.round(f.rain*1.8);j++){
   const x=(j*137.5+f.t*37)%820-10,y=(j*79.3+f.t*245)%470-10;
@@ -197,8 +213,8 @@ function render(){
  const route=selected.routes[$('robot').value];
  ctx.save();
  if(zoomed){
-  ctx.fillStyle='#e7ebe1';ctx.fillRect(0,0,800,450);
-  const [x,y]=point([6.4,-1.5]);ctx.translate(400,225);ctx.scale(2.2,2.2);ctx.translate(-x,-y);
+  ctx.fillStyle='#e7ebe1';ctx.fillRect(0,0,800,540);
+  const [x,y]=point([6.4,-1.5]);ctx.translate(400,270);ctx.scale(2.2,2.2);ctx.translate(-x,-y);
  }
  paint(view,route);
  if(route)label(route[0],$('robot').selectedOptions[0].textContent,8,-12);
@@ -210,10 +226,11 @@ function render(){
  const wait=selected.wait-frame[coordinated?'solo':'managed'].wait;
  $('coordination-impact').textContent='Разница для выбранного режима: '+signedCount.format(deliveries)
      +' доставок, '+signedSeconds.format(wait)+' робот·с ожидания в пути.';
- $('network').textContent=mode==='managed'?'Сеть '+frame.mode.toUpperCase()+' · '+(frame.net?'доступна':'обрыв')+' · '+frame.rain.toFixed(0)+' мм/ч · карты в срок '+frame.maps.join(' / ')+' · '+frame.mbps.toFixed(1)+' Мбит/с · радиопоправка '+(frame.error==null?'—':frame.error.toFixed(2)+' м'):'Локальные датчики, назначение заказов сервисом и обновления о ремонте внутри парка. '+frame.rain.toFixed(0)+' мм/ч.';
+ $('network').textContent=mode==='managed'?'Сеть '+frame.mode.toUpperCase()+' · '+(frame.net?'доступна':'обрыв')+' · зона замедления '+(frame.slow_zone?'активна':'ожидает наблюдения')+' · '+frame.rain.toFixed(0)+' мм/ч · карты в срок '+frame.maps.join(' / ')+' · '+frame.mbps.toFixed(1)+' Мбит/с · радиопоправка '+(frame.error==null?'—':frame.error.toFixed(2)+' м'):'Местный светофор: автомобилю '+(frame.signal_robot_green?'зелёный':'красный')+' · локальные датчики и обновления о ремонте внутри парка. '+frame.rain.toFixed(0)+' мм/ч.';
  const events=mode==='managed'?frame.events.slice(-3):[];
  $('events').replaceChildren();
- const observed=document.createElement('p');observed.textContent=mode==='managed'?(frame.closure_received==null?'Диспетчер ожидает наблюдения с участка.':'Наблюдение о ремонте доставлено на '+frame.closure_received.toFixed(2)+' с.'):'Роботы обнаруживают препятствия своими датчиками и обновляют локальный маршрут.';$('events').append(observed);
+ const observed=document.createElement('p');observed.textContent=mode==='managed'?(frame.closure_received==null?'Диспетчер ожидает наблюдения о ремонте.':'Наблюдение о ремонте доставлено на '+frame.closure_received.toFixed(2)+' с.'):'Светофор управляет пересечением. Роботы обнаруживают ремонт своими датчиками и обновляют локальный маршрут.';$('events').append(observed);
+ if(frame.street_incident){const incident=document.createElement('p');incident.textContent=coordinated?'ДТП на южной улице: команды объезда получили '+frame.street_detours+' машин. '+(frame.managed.y>frame.solo.y+.5?'Синий автомобиль использовал подтверждённое камерой окно проезда.':'Синий автомобиль ожидает безопасного окна проезда.'):'ДТП на южной улице: машины ожидают перед перекрёстком. Светофор не строит объезд.';$('events').append(incident)}
  if(coordinated){
   const release=document.createElement('p');
   release.textContent='У пунктов отправления ждут '+selected.pending+' · '+selected.release_wait.toFixed(1)+' робот·с до выезда.';
@@ -233,7 +250,7 @@ function setMode(key){
  $('dispatcher-enabled').checked=coordinated;
  $('paths').disabled=!coordinated;
  $('scene-title').textContent=coordinated?'Диспетчер распределяет маршруты':'Участники выбирают маршруты локально';
- $('coordination-help').textContent=coordinated?'Диспетчер распределяет маршруты и выпускает роверы по мере освобождения узких участков.':'Каждый сервис ведёт свои заказы. Роверы выбирают объезд по локальным данным.';
+ $('coordination-help').textContent=coordinated?'Камера и машина сообщают о слепом выезде. Диспетчер замедляет подход и распределяет маршруты с учётом ремонта и очереди.':'Светофор пропускает поток у пересечения. Каждый сервис ведёт свои заказы и выбирает объезд по локальным данным.';
  render();
 }
 for(const key of ['managed','solo'])$(key).onclick=()=>setMode(key);
@@ -250,7 +267,7 @@ async function startRun(){
  try{
   const response=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
   const result=await response.json();if(!response.ok)throw Error(result.error||'Ошибка запуска');
-  runId=result.run_id;frames=[];i=0;follow=true;playing=true;selectRobot(settings.robots);ctx.clearRect(0,0,800,450);$('toggle').textContent='Пауза';
+  runId=result.run_id;frames=[];i=0;follow=true;playing=true;selectRobot(settings.robots);ctx.clearRect(0,0,800,540);$('toggle').textContent='Пауза';
  }catch(error){$('status').textContent=error.message}finally{changing=false}
 }
 for(const key of ['generation','weather'])$(key).onchange=startRun;

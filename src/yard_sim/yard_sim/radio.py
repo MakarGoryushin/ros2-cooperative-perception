@@ -105,7 +105,7 @@ class Network:
         for message in messages:
             kind = message["kind"]
             self.sent[kind] += 1
-            if kind == "camera_track":
+            if message["sender"] == "camera":
                 heapq.heappush(self.inflight, (message["created"], next(self.sequence), message, None))
             else:
                 self.queues[int(kind == "map")].append(message)

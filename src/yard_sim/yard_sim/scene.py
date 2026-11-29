@@ -51,7 +51,14 @@ CLOSURE_TIME = 1.65
 BUILDINGS = ((4, 12, -12, -7), (-11, -6, -11, -5), (10, 20, 2.65, 6), (16,20,-12,-7), (-11,-7,-3,-.8), (3.4,7.8,3,5.8))
 
 
-def city_traffic(now, cars=7, drones=2):
+STREET_INCIDENT_TIME = 6.0
+STREET_INCIDENT_X = 14.0
+STREET_BYPASS_Y = -21.4
+STREET_BYPASS_ENTRY_X = 1.8
+STREET_BYPASS_EXIT_X = 21.0
+
+
+def city_traffic(now, cars=7, drones=2, incident=False, detours=()):
     result = {}
     # The eastbound lane yields while the trailer is still leaving the street.
     approach = TRUCK_APPROACH_SPEED * TRUCK_APPROACH_TIME
@@ -63,11 +70,38 @@ def city_traffic(now, cars=7, drones=2):
         direction = 1 if i % 2 == 0 else -1
         index = i // 2
         if direction == 1:
-            x = min(-11 + now * 5. - index * 7, leader_limit - index * (STREET_CAR_SIZE[0] + .50))
+            x = min(-11 + now * 5. - index * 22, leader_limit - index * (STREET_CAR_SIZE[0] + .50))
+            if incident and now >= STREET_INCIDENT_TIME and index >= 1:
+                if i in detours:
+                    # Follow the courtyard street, the northern link and the eastern return.
+                    # Progress is distance along the road, so corners do not teleport cars.
+                    progress = x - STREET_BYPASS_ENTRY_X
+                    vertical = STREET_LANES[0] - STREET_BYPASS_Y
+                    horizontal = STREET_BYPASS_EXIT_X - STREET_BYPASS_ENTRY_X
+                    if progress < 0:
+                        y = STREET_LANES[0]
+                    elif progress < vertical:
+                        x = STREET_BYPASS_ENTRY_X
+                        y = STREET_LANES[0] - progress
+                    elif progress < vertical + horizontal:
+                        x = STREET_BYPASS_ENTRY_X + progress - vertical
+                        y = STREET_BYPASS_Y
+                    elif progress < 2 * vertical + horizontal:
+                        x = STREET_BYPASS_EXIT_X
+                        y = STREET_BYPASS_Y + (progress - vertical - horizontal)
+                    else:
+                        x = STREET_BYPASS_EXIT_X + progress - (2 * vertical + horizontal)
+                        y = STREET_LANES[0]
+                else:
+                    x = min(x, STREET_INCIDENT_X - 4.0 - (index - 1) * (STREET_CAR_SIZE[0] + .5))
+                    y = STREET_LANES[0]
+            else:
+                y = STREET_LANES[0]
         else:
-            x = 21 - now * 5. + index * 7
-        if -13 <= x <= 23:
-            result[f'{"sedan" if direction == 1 else "taxi"}_{i}'] = (x, STREET_LANES[i % 2])
+            x = 21 - now * 5. + index * 22
+            y = STREET_LANES[1]
+        if (-20 if incident else -13) <= x <= 23:
+            result[f'{"sedan" if direction == 1 else "taxi"}_{i}'] = (x, y)
     for i in range(drones):
         center = (8., -3.) if i % 2 == 0 else (-5., 3.)
         angle = now * .22 + (i // 2) * 1.6

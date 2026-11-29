@@ -14,6 +14,8 @@ class Dispatcher:
         self.blocked = set()
         self.first_closure = None
         self.admissions = {}
+        self.slow_zone = False
+        self.street_incident = False
 
     def receive(self, now, inbox):
         outgoing = []
@@ -23,6 +25,16 @@ class Dispatcher:
                 alert = packet("warning", "dispatcher", "car", now, 0, 0.1, data)
                 alert["due"] = message["due"]
                 outgoing.append(alert)
+                self.slow_zone = True
+            elif kind == "crossing_clear":
+                outgoing.append(packet("crossing_clear", "dispatcher", "car", now, 0, .25, data))
+            elif kind == "blind_exit":
+                self.slow_zone = True
+            elif kind == "street_incident":
+                self.street_incident = True
+            elif kind == "street_status" and self.street_incident:
+                outgoing.append(packet("street_route", "dispatcher", sender, now, 0, .6,
+                                       {"via": "southern_bypass", "incident": data["incident"]}))
             elif kind == "status":
                 self.robots[sender] = (now, data)
                 if data["started"]:
@@ -45,9 +57,14 @@ class Dispatcher:
             load = Counter(edge for info in live.values()
                            for edge in zip(info["plan"], info["plan"][1:]))
             load.update(edge for _, path in self.admissions.values() for edge in zip(path, path[1:]))
+            # The observed blind exit makes the adjacent approach costly to reserve.
+            # It remains passable, so the planner can use it if no other path exists.
+            if self.slow_zone:
+                load[("fork", "gate")] += 8
+                load[("gate", "arcade")] += 8
             for name, info in sorted(live.items()):
                 previous = list(zip(info["plan"], info["plan"][1:]))
-                if not self.blocked.intersection(previous):
+                if not self.blocked.intersection(previous) and not (self.slow_zone and ("fork", "gate") in previous):
                     continue
                 load.subtract(previous)
                 path = route(info["anchor"], self.blocked, load, info.get("destination","goal"))
@@ -67,4 +84,5 @@ class Dispatcher:
         return outgoing
 
     def state(self):
-        return {"blocked": sorted(self.blocked), "first_closure_s": self.first_closure}
+        return {"blocked": sorted(self.blocked), "first_closure_s": self.first_closure,
+                "slow_zone": self.slow_zone, "street_incident": self.street_incident}

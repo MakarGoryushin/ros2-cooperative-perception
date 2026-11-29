@@ -8,7 +8,7 @@ from urllib.parse import urlparse, parse_qs
 
 from .scene import (BASE, BIKE_LANE_WIDTH, BLOCKER, BUILDINGS, CAMERA, CLOSURE_TIME,
                     COURTYARD_ROAD_HALF_WIDTH, COURTYARD_ROAD_X, EDGES, REFLECTORS,
-                    RELAYS, ROVER_SIZE, WAYPOINTS, city_traffic, cyclist_positions,
+                    RELAYS, ROVER_SIZE, STREET_INCIDENT_TIME, WAYPOINTS, city_traffic, cyclist_positions,
                     pedestrian_positions, truck_bounds)
 
 DEFAULT = dict(robots=32, cars=12, drones=3, pedestrians=12, cyclists=2,
@@ -50,8 +50,11 @@ def fleet_view(fleet):
 def frame(world, state):
     managed, solo = fleet_view(world.robots), fleet_view(world.independent)
     managed.update(y=world.car_y, car=world.car_reason, visible=world.local_sees(),
+                   traffic=city_traffic(world.now,world.cars,world.drones,incident=True,
+                                        detours=world.street_detours),
                    pending=state["dispatch_pending"], release_wait=state["dispatch_wait_s"])
     solo.update(y=world.local_only.car_y, car=world.local_only.car_reason,
+                traffic=city_traffic(world.now,world.cars,world.drones,incident=True),
                 visible=world.local_only.local_sees())
     cyclists = cyclist_positions(world.now, world.cyclist_count)
     return dict(run_id=world.run_id, t=world.now, truck=truck_bounds(world.now),
@@ -65,6 +68,8 @@ def frame(world, state):
                 alert=[state["delivered"].get("warning",0),state["sent"].get("warning",0)],
                 mbps=state["map_mbps"], error=state["mean_fix_error_m"],
                 events=state["events"], closure_received=state["first_closure_s"],
+                slow_zone=state["slow_zone"], signal_robot_green=state["signal_robot_green"],
+                street_incident=world.now >= STREET_INCIDENT_TIME, street_detours=state["street_detours"],
                 mode=state["generation"], weather=state["weather"], count=state["robots"],
                 config=dict(robots=state["robots"],cars=world.cars,drones=world.drones,
                             pedestrians=world.pedestrians,cyclists=world.cyclist_count,

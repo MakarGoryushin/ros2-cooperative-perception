@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from .collision import boxes_overlap, circles_overlap
 from .scene import (BIKE_LANE_WIDTH, BLOCKER, CAMERA, CLOSURE_TIME, CYCLIST_LENGTH, CYCLIST_WIDTH, DT,
                     DURATION, EDGES, ORIGINS, PEDESTRIAN_LANES, PEDESTRIAN_RADIUS, REPAIR_SIZE,
-                    ROVER_SIZE, WAYPOINTS, city_traffic, cyclist_positions,
+                    ROVER_SIZE, WAYPOINTS, STREET_INCIDENT_TIME, STREET_INCIDENT_X,
+                    city_traffic, cyclist_positions,
                     cyclist_traffic, hits_obstacle, packet, pedestrian_traffic, route)
 
 CAR_BRAKING = 5.0
@@ -78,6 +79,7 @@ class PassengerCar:
         self.first_brake = self.stop_margin = self.first_local = None
         self.first_brake_reason = None
         self.contact = False
+        self.crossing_window_until = -1.0
 
     @property
     def now(self):
@@ -118,16 +120,22 @@ class PassengerCar:
         clear_view = not hits_obstacle((0.0, initial_y), (-5.6, 0.0), self.now)
         speed = CAR_CRUISE
         reason = "Cruise"
+        if getattr(self, "traffic_signal", False) and (now % 8.) >= 4. and initial_y <= STOP_LINE_Y:
+            speed = math.sqrt(2.0 * 2.2 * max(0.0, STOP_LINE_Y - initial_y))
+            reason = "Local traffic signal / stop"
         if initial_y <= STOP_LINE_Y and (local_risk or remote_risk):
             speed = math.sqrt(2.0 * 2.2 * max(0.0, CAUTION_LINE_Y - initial_y))
             if initial_y > CAUTION_LINE_Y:
                 speed = math.sqrt(2.0 * 2.2 * max(0.0, STOP_LINE_Y - initial_y))
             reason = "Onboard brake / camera warning" if remote_risk and not local_risk else "Onboard brake / own sensor"
-        elif initial_y <= 0.0 and not clear_view:
+        elif initial_y <= 0.0 and not clear_view and now > self.crossing_window_until:
             # Slow before the blind edge and wait there while the crossing is occupied.
             speed = min(1.5 + max(0.0, CAUTION_LINE_Y - initial_y), speed,
                         math.sqrt(2.0 * 2.2 * max(0.0, STOP_LINE_Y - initial_y)))
             reason = "Cautious approach / limited view"
+        if getattr(self, "traffic_signal", False) and (now % 8.) >= 4. and initial_y <= STOP_LINE_Y:
+            speed = min(speed, math.sqrt(2.0 * 2.2 * max(0.0, STOP_LINE_Y - initial_y)))
+            reason = "Local traffic signal / stop"
         if initial_y < .4 and (local_risk or remote_risk) and initial_y > STOP_LINE_Y:
             speed = 0.0
             reason = "Onboard brake / crossing occupied"
@@ -180,18 +188,36 @@ class World(PassengerCar):
         self.random = random.Random(seed)
         super().__init__(cyclists)
         self.local_only = PassengerCar(cyclists)
+        self.local_only.traffic_signal = True
         self.first_camera = self.first_reroute = None
         self.rerouted = set()
         self.fixes_used = 0
         self.position_errors = []
         self.last_network = {}
         self.last_dispatcher = {}
+        self.blind_exit_reported = False
+        self.street_detours = set()
 
     def outbound(self):
         now = self.now
         messages = []
         if now >= DURATION - 1.0:
             return messages
+        if not self.blind_exit_reported and self.car_reason == "Cautious approach / limited view":
+            messages.append(packet("blind_exit", "car", "dispatcher", now, 0, .4,
+                                   {"xy": [0., round(self.car_y, 2)], "observed": now}))
+            self.blind_exit_reported = True
+        if self.tick % 4 == 0 and now >= STREET_INCIDENT_TIME:
+            messages.append(packet("street_incident", "camera", "dispatcher", now, 0, .5,
+                                   {"incident": [STREET_INCIDENT_X, -14.4], "observed": now}))
+        if self.tick % 2 == 0 and self.cyclist_count and all(
+                point[0] > 2.0 for point in cyclist_positions(now, self.cyclist_count)):
+            messages.append(packet("crossing_clear", "camera", "dispatcher", now, 0, .25,
+                                   {"observed": now, "clear_until": round(now + .3, 3)}))
+        for name, xy in city_traffic(now, self.cars, 0, incident=True, detours=self.street_detours).items():
+            if name.startswith("sedan_") and int(name.split("_")[1]) >= 2 and self.tick % 4 == 0:
+                messages.append(packet("street_status", name, "dispatcher", now, 0, .5,
+                                       {"xy": xy, "incident": [STREET_INCIDENT_X, -14.4]}))
         camera_track = self.camera_track() if self.tick % 2 == 0 else None
         if camera_track is not None:
             if self.first_camera is None:
@@ -202,7 +228,8 @@ class World(PassengerCar):
                 observed_x = x + self.random.gauss(0.0, .04)
                 data = dict(x=round(observed_x, 3), vx=round(velocity, 3), observed=now)
                 messages.append(packet("camera_track", "camera", "dispatcher", now, 0, .1, data))
-        for i, (name, xy) in enumerate(city_traffic(now, self.cars, self.drones).items()):
+        for i, (name, xy) in enumerate(city_traffic(now, self.cars, self.drones, incident=True,
+                                                    detours=self.street_detours).items()):
             if self.tick % self.map_ticks == i % self.map_ticks:
                 side = 600 if name.startswith("drone") else 200
                 data = dict(grid=[side, side], xy=xy, observed=now)
@@ -230,7 +257,8 @@ class World(PassengerCar):
 
     def request(self):
         return dict(t=self.now, messages=self.outbound(),
-                    endpoints={**city_traffic(self.now, self.cars, self.drones), "car": (0.0, self.car_y),
+                    endpoints={**city_traffic(self.now, self.cars, self.drones, incident=True,
+                                              detours=self.street_detours), "car": (0.0, self.car_y),
                                **{robot.name: robot.xy for robot in self.robots if self.now >= robot.starts}})
 
     def receive(self, reply):
@@ -241,6 +269,12 @@ class World(PassengerCar):
                 candidate = message["payload"]
                 if self.car_warning is None or candidate["observed"] > self.car_warning["observed"]:
                     self.car_warning = candidate
+            elif message["kind"] == "crossing_clear":
+                if now - message["payload"]["observed"] <= .25:
+                    self.crossing_window_until = max(self.crossing_window_until,
+                                                     message["payload"]["clear_until"])
+            elif message["kind"] == "street_route":
+                self.street_detours.add(int(message["recipient"].split("_")[1]))
             elif message["kind"] == "admission":
                 robot = self.by_name[message["recipient"]]
                 if not robot.started:
@@ -364,6 +398,8 @@ class World(PassengerCar):
             distance = math.dist(robot.xy, goal)
             # A narrow pedestrian access beside the works is traversed at walking pace.
             speed_limit = .55 if (robot.anchor, target_name) == ("gate","arcade") else 1.6
+            if fleet is self.robots and self.last_dispatcher.get("slow_zone") and (robot.anchor, target_name) == ("fork", "gate"):
+                speed_limit = min(speed_limit, 1.3)
             move = min(distance, speed_limit * DT)
             if distance > 0:
                 next_xy = tuple(p + (q - p) * move / distance for p, q in zip(robot.xy, goal))
@@ -431,6 +467,8 @@ class World(PassengerCar):
             "first_camera_s": self.first_camera, "first_car_sight_s": self.first_local,
             "brake_start_s": self.first_brake, "stop_margin_m": self.stop_margin,
             "car_contact": self.contact, "car_y": self.car_y, "car_speed_mps": self.v,
+            "street_detours": len(self.street_detours),
+            "signal_robot_green": (self.now % 8.) < 4.,
             "car_reason": self.car_reason, "first_brake_reason": self.first_brake_reason,
             "fixes_used": self.fixes_used,
             "mean_fix_error_m": (sum(self.position_errors) / len(self.position_errors)

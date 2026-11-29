@@ -70,6 +70,35 @@ def contacts(previous, current):
 
 
 class TrafficTest(unittest.TestCase):
+    def test_observed_blind_exit_activates_zone(self):
+        from yard_sim.dispatcher import Dispatcher
+        from yard_sim.scene import packet
+        dispatch = Dispatcher()
+        message = packet("blind_exit", "car", "dispatcher", 2., 0, .4,
+                         {"xy": [0., -3.], "observed": 2.})
+        dispatch.receive(2., [message])
+        self.assertTrue(dispatch.state()["slow_zone"])
+        self.assertFalse(Dispatcher().state()["slow_zone"])
+
+    def test_street_incident_causes_delivered_detours(self):
+        from yard_sim.scene import STREET_INCIDENT_X
+        snapshots = []
+        def capture(world, state):
+            if abs(world.now - 8.0) < .001:
+                snapshots.append((world.car_y, world.local_only.car_y))
+            for name, xy in city_traffic(world.now, world.cars, 0, incident=True,
+                                         detours=world.street_detours).items():
+                if name.startswith("sedan_") and int(name.split("_")[1]) in world.street_detours:
+                    self.assertLessEqual(xy[1], -14.4 + 1e-9)
+        result = simulate(**DEFAULT, record=capture)
+        self.assertGreater(result["street_detours"], 0)
+        self.assertGreater(snapshots[0][0], snapshots[0][1] + 1.)
+        self.assertFalse(result["car_contact"] or result["local_only"]["contact"])
+        queued = city_traffic(8.5, DEFAULT["cars"], 0, incident=True)
+        diverted = city_traffic(8.5, DEFAULT["cars"], 0, incident=True, detours={2})
+        self.assertLess(queued["sedan_2"][0], STREET_INCIDENT_X)
+        self.assertLess(diverted["sedan_2"][1], queued["sedan_2"][1])
+
     def test_cyclists_wait_with_both_wheels_off_the_road(self):
         road_left = COURTYARD_ROAD_X - COURTYARD_ROAD_HALF_WIDTH
         for time in (7., 9., 12.):
