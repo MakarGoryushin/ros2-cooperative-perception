@@ -1,17 +1,45 @@
 """World, sensor generation, and onboard controllers."""
 from copy import deepcopy
-from collections import Counter
+from collections import Counter, defaultdict
 import math
 import random
 from dataclasses import dataclass, field
 
-from .scene import BLOCKER, CAMERA, CLOSURE_TIME, DT, DURATION, ORIGINS, route, WAYPOINTS, city_traffic, hits_obstacle, packet, pedestrian_positions, cyclist_positions
+from .collision import boxes_overlap, circles_overlap
+from .scene import (BIKE_LANE_WIDTH, BLOCKER, CAMERA, CLOSURE_TIME, CYCLIST_LENGTH, CYCLIST_WIDTH, DT,
+                    DURATION, EDGES, ORIGINS, PEDESTRIAN_LANES, PEDESTRIAN_RADIUS, REPAIR_SIZE,
+                    ROVER_SIZE, WAYPOINTS, city_traffic, cyclist_positions,
+                    cyclist_traffic, hits_obstacle, packet, pedestrian_traffic, route)
 
 CAR_BRAKING = 5.0
 CAR_CRUISE = 20.0 / 3.6
 STOP_LINE_Y = -.60
 MAP_GRID_CELLS = 200 * 200
 CAUTION_LINE_Y = -3.15
+ROVER_GAP = .025
+BIKE_GAP = .035
+CYCLIST_SIZE = CYCLIST_LENGTH, CYCLIST_WIDTH
+ROVER_RADIUS = math.hypot(*ROVER_SIZE) / 2
+WALKER_CLEARANCE = ROVER_RADIUS + PEDESTRIAN_RADIUS + .02
+
+
+def merge_approaches():
+    directions = defaultdict(dict)
+    for start, end in EDGES:
+        a, b = WAYPOINTS[start], WAYPOINTS[end]
+        length = math.dist(a, b)
+        directions[end][start] = tuple(round((finish - origin) / length, 9)
+                                       for origin, finish in zip(a, b))
+    return {(start, end): tuple(other for other, heading in approaches.items() if heading != direction)
+            for end, approaches in directions.items() for start, direction in approaches.items()}
+
+
+MERGE_APPROACHES = merge_approaches()
+
+
+def conflict_with_approach(position, start, end, extra=0.0):
+    return boxes_overlap(position, position, ROVER_SIZE, WAYPOINTS[start], WAYPOINTS[end],
+                         ROVER_SIZE, ROVER_GAP + extra)
 
 
 @dataclass
@@ -22,6 +50,8 @@ class Robot:
     anchor: str = "start"
     plan: list = field(default_factory=lambda: ["start", "fork", "goal"])
     started: bool = False
+    admission_due: float = -1.0
+    release_wait: float = 0.0
     done: bool = False
     waiting: bool = False
     estimate: tuple = WAYPOINTS["start"]
@@ -30,6 +60,8 @@ class Robot:
     knows_repair: bool = False
     waited: float = 0.
     fix_ghz: float | None = None
+    crossing_exit: tuple | None = None
+    merge_arrival: float | None = None
 
     @property
     def next_point(self):
@@ -53,10 +85,15 @@ class PassengerCar:
 
     @property
     def cyclist(self):
-        return (-12.0 + 2.8 * self.now, 0.0)
+        return next(iter(cyclist_positions(self.now, self.cyclist_count)), None)
 
-    def camera_sees(self):
-        return self.cyclist_count > 0 and math.dist(CAMERA, self.cyclist) <= 18.0 and not hits_obstacle(CAMERA, self.cyclist, self.now)
+    def camera_track(self):
+        lead = next(iter(cyclist_traffic(self.now, self.cyclist_count)), None)
+        if lead is not None:
+            point, _ = lead
+            if math.dist(CAMERA, point) <= 18.0 and not hits_obstacle(CAMERA, point, self.now):
+                return lead
+        return None
 
     def local_sees(self):
         return any(abs(point[0]) <= 16.0 and not hits_obstacle((0.0,self.car_y),point,self.now)
@@ -72,9 +109,9 @@ class PassengerCar:
         crossing_time = max(1.0, math.sqrt(2.0 * max(0.0, 4.7 - initial_y) / 1.5))
         warning = self.car_warning
         # Reserve space for a target that will overlap the lane while the car occupies it.
-        local_risk = any(point[0] < 1.4 and point[0]+2.8*(horizon+crossing_time) > -1.4
+        local_risk = any(point[0] < 1.4 and point[0]+speed*(horizon+crossing_time) > -1.4
                          and not hits_obstacle((0.,initial_y),point,now)
-                         for point in cyclist_positions(now,self.cyclist_count))
+                         for point, speed in cyclist_traffic(now, self.cyclist_count))
         remote_risk = bool(warning and now - warning["observed"] <= .3
                            and warning["x"] + warning["vx"] * (now - warning["observed"]) < 1.4
                            and warning["x"] + warning["vx"] * (now - warning["observed"] + horizon + crossing_time) > -1.4)
@@ -118,6 +155,14 @@ class World(PassengerCar):
             raise ValueError("Participant counts are outside the supported range")
         self.seed = seed
         self.cars, self.drones, self.pedestrians = cars, drones, pedestrians
+        spans = []
+        if cyclists:
+            clearance = (ROVER_SIZE[1] + BIKE_LANE_WIDTH) / 2 + BIKE_GAP
+            spans.append((-clearance, clearance))
+        if pedestrians:
+            spans.append((PEDESTRIAN_LANES[0] - WALKER_CLEARANCE,
+                          PEDESTRIAN_LANES[-1] + WALKER_CLEARANCE))
+        self.crossing_band = (min(low for low, _ in spans), max(high for _, high in spans)) if spans else None
         self.events = []
         self.run_id = "initial"
         self.baseline_repair_seen = None
@@ -147,13 +192,15 @@ class World(PassengerCar):
         messages = []
         if now >= DURATION - 1.0:
             return messages
-        if self.tick % 2 == 0 and self.camera_sees():
+        camera_track = self.camera_track() if self.tick % 2 == 0 else None
+        if camera_track is not None:
             if self.first_camera is None:
                 self.first_camera = now
+            (x, _), velocity = camera_track
             # Only approaching or crossing traffic is relevant to this exit.
-            if -13 <= self.cyclist[0] <= 2.0:
-                observed_x = self.cyclist[0] + self.random.gauss(0.0, .04)
-                data = dict(x=round(observed_x, 3), vx=2.8, observed=now)
+            if -13 <= x <= 2.0:
+                observed_x = x + self.random.gauss(0.0, .04)
+                data = dict(x=round(observed_x, 3), vx=round(velocity, 3), observed=now)
                 messages.append(packet("camera_track", "camera", "dispatcher", now, 0, .1, data))
         for i, (name, xy) in enumerate(city_traffic(now, self.cars, self.drones).items()):
             if self.tick % self.map_ticks == i % self.map_ticks:
@@ -161,15 +208,17 @@ class World(PassengerCar):
                 data = dict(grid=[side, side], xy=xy, observed=now)
                 messages.append(packet("map", name, "dispatcher", now, side ** 2, .4, data))
         for i, robot in enumerate(self.robots):
-            if not robot.started or robot.done:
+            if now < robot.starts:
                 continue
-            if self.tick % 4 == i % 4:
+            interval = 16 if robot.done else 4
+            if self.tick % interval == i % interval:
                 data = dict(destination=robot.destination, anchor=robot.anchor, plan=robot.plan.copy(), done=robot.done,
+                            started=robot.started,
                             edge=[robot.anchor, robot.next_point] if robot.started and robot.next_point else [],
                             xy=robot.estimate,
                             sigma=robot.sigma)
                 messages.append(packet("status", robot.name, "dispatcher", now, 0, .6, data))
-            if not robot.done and self.tick % self.map_ticks == i % self.map_ticks:
+            if robot.started and not robot.done and self.tick % self.map_ticks == i % self.map_ticks:
                 obstacle = None
                 if now >= CLOSURE_TIME and math.dist(robot.xy, BLOCKER) < 5.0:
                     obstacle = [round(robot.estimate[axis] + BLOCKER[axis] - robot.xy[axis]
@@ -182,7 +231,7 @@ class World(PassengerCar):
     def request(self):
         return dict(t=self.now, messages=self.outbound(),
                     endpoints={**city_traffic(self.now, self.cars, self.drones), "car": (0.0, self.car_y),
-                               **{robot.name: robot.xy for robot in self.robots if robot.started and not robot.done}})
+                               **{robot.name: robot.xy for robot in self.robots if self.now >= robot.starts}})
 
     def receive(self, reply):
         now = self.now
@@ -192,6 +241,11 @@ class World(PassengerCar):
                 candidate = message["payload"]
                 if self.car_warning is None or candidate["observed"] > self.car_warning["observed"]:
                     self.car_warning = candidate
+            elif message["kind"] == "admission":
+                robot = self.by_name[message["recipient"]]
+                if not robot.started:
+                    robot.plan = message["payload"]
+                    robot.admission_due = message["due"]
             elif message["kind"] == "route":
                 robot = self.by_name[message["recipient"]]
                 replacement = message["payload"]
@@ -213,7 +267,7 @@ class World(PassengerCar):
                                    for previous, measured in zip(robot.estimate, fix["xy"]))
             robot.sigma = math.hypot(.20 * robot.sigma, .80 * fix["sigma"])
             robot.fix_ghz = fix["ghz"]
-            if robot.started:
+            if robot.started and not robot.done:
                 self.fixes_used += 1
                 self.position_errors.append(math.dist(robot.estimate, robot.xy))
 
@@ -224,31 +278,79 @@ class World(PassengerCar):
         self.update_robots(self.independent)
         self.tick += 1
 
+    def clear_crossing_exit(self, start, goal, distance, step, neighbors):
+        low, high = self.crossing_band
+        exit_y = high if goal[1] > start[1] else low
+        steps = math.ceil(distance * (exit_y - start[1]) / (goal[1] - start[1]) / step)
+        dx, dy = ((target - origin) / distance for origin, target in zip(start, goal))
+        travel = min(distance, steps * step)
+        exit_xy = (start[0] + dx * travel, start[1] + dy * travel)
+        if any(boxes_overlap(start, exit_xy, ROVER_SIZE, point, point, ROVER_SIZE, ROVER_GAP)
+               for point in neighbors):
+            return None
+
+        previous = start
+        for index in range(steps):
+            time = self.now + index * DT
+            travel = min(distance, (index + 1) * step)
+            following = (start[0] + dx * travel, start[1] + dy * travel)
+            if any(boxes_overlap(previous, following, ROVER_SIZE, (x, y), (x + speed * DT, y),
+                                 CYCLIST_SIZE, BIKE_GAP)
+                   for (x, y), speed in cyclist_traffic(time, self.cyclist_count)):
+                return None
+            if any(circles_overlap(previous, following, ROVER_RADIUS, (x, y), (x + speed * DT, y),
+                                   WALKER_CLEARANCE - ROVER_RADIUS)
+                   for (x, y), speed in pedestrian_traffic(time, self.pedestrians, lookahead=DT)):
+                return None
+            previous = following
+        return exit_xy
+
     def update_robots(self, fleet):
         now = self.now
-        people = pedestrian_positions(now, self.pedestrians)
         if fleet is self.independent:
             if self.baseline_repair_seen is None and any(r.knows_repair for r in fleet):
                 self.baseline_repair_seen = now
             if self.baseline_repair_seen is not None and now - self.baseline_repair_seen >= 5.:
                 for r in fleet:
                     r.knows_repair = True
-        priority = {}
-        for r in fleet:
-            target = r.next_point
-            if not r.started or r.done or not target:
+        active = {r.name: r for r in fleet if r.started and not r.done}
+        starts = {name: rover.xy for name, rover in active.items()}
+        crossings = [r for r in active.values() if r.crossing_exit is not None]
+        merge_turns = {}
+        for rover in active.values():
+            target = rover.next_point
+            approaches = MERGE_APPROACHES.get((rover.anchor, target), ())
+            if not any(conflict_with_approach(rover.xy, other, target, .08) for other in approaches):
+                rover.merge_arrival = None
                 continue
-            order = (math.dist(r.xy, WAYPOINTS[target]), r.starts)
-            if target not in priority or order < priority[target][0]:
-                priority[target] = (order,r)
-        for robot in fleet:
-            if robot.done or now < robot.starts:
-                continue
+            if rover.merge_arrival is None:
+                rover.merge_arrival = now
+            # A rover already in the shared swept area clears it first.
+            entered = any(conflict_with_approach(rover.xy, other, target) for other in approaches)
+            order = not entered, rover.merge_arrival, math.dist(rover.xy, WAYPOINTS[target]), rover.starts
+            if target not in merge_turns or order < merge_turns[target][0]:
+                merge_turns[target] = order, rover
+
+        def occupied(robot, position):
+            return any(boxes_overlap(robot.xy, position, ROVER_SIZE, starts[name], other.xy,
+                                     ROVER_SIZE, ROVER_GAP)
+                       for name, other in active.items() if other is not robot)
+
+        def crossing_reserved(position):
+            return any(boxes_overlap(position, position, ROVER_SIZE, rover.xy, rover.crossing_exit,
+                                     ROVER_SIZE, ROVER_GAP) for rover in crossings)
+
+        ready = [r for r in fleet if not r.done and now >= r.starts]
+        ready.sort(key=lambda r: (r.crossing_exit is None, not r.started,
+                                  math.dist(r.xy, WAYPOINTS[r.next_point]) if r.next_point else 0., r.starts))
+        for robot in ready:
             if not robot.started:
-                if any(other.started and not other.done and math.dist(robot.xy, other.xy) < .52
-                       for other in fleet):
+                if (fleet is self.robots and robot.admission_due < now) or crossing_reserved(robot.xy) or occupied(robot, robot.xy):
                     continue
                 robot.started = True
+                robot.release_wait = now - robot.starts
+                active[robot.name] = robot
+                starts[robot.name] = robot.xy
             if (robot.anchor == "gate" and robot.next_point == "goal"
                     and now >= CLOSURE_TIME and math.dist(robot.xy, BLOCKER) < 1.8):
                 robot.knows_repair = True
@@ -257,10 +359,6 @@ class World(PassengerCar):
             target_name = robot.next_point
             if target_name is None:
                 robot.done = True
-                continue
-            if target_name in priority and robot is not priority[target_name][1] and math.dist(robot.xy, WAYPOINTS[target_name]) < 1.55:
-                robot.waited += DT
-                robot.waiting = True
                 continue
             goal = WAYPOINTS[target_name]
             distance = math.dist(robot.xy, goal)
@@ -271,27 +369,40 @@ class World(PassengerCar):
                 next_xy = tuple(p + (q - p) * move / distance for p, q in zip(robot.xy, goal))
             else:
                 next_xy = robot.xy
-            # Forward progress requires clear space from the onboard range sensor.
-            obstruction = (now >= CLOSURE_TIME and math.dist(next_xy, BLOCKER) < .65)
-            nearby = any(other.started and not other.done and other is not robot
-                         and math.dist(next_xy, other.xy) < .52
-                         and math.dist(next_xy, other.xy) < math.dist(robot.xy, other.xy) - 1e-8
-                         for other in fleet)
-            pedestrian_block = any(math.dist(next_xy, p) < .55 for p in people)
-            robot.waiting = obstruction or nearby or pedestrian_block
-            if robot.waiting:
-                robot.waited += DT
-                continue
+            robot.waiting = False
+            if robot.crossing_exit is None:
+                obstruction = now >= CLOSURE_TIME and boxes_overlap(
+                    robot.xy, next_xy, ROVER_SIZE, BLOCKER, BLOCKER, REPAIR_SIZE, .04)
+                turn = merge_turns.get(target_name)
+                leader = turn[1] if turn else None
+                merge_busy = (leader is not None and leader.next_point == target_name
+                              and leader.anchor in MERGE_APPROACHES.get((robot.anchor, target_name), ())
+                              and conflict_with_approach(next_xy, leader.anchor, target_name)
+                              and not conflict_with_approach(robot.xy, leader.anchor, target_name))
+                robot.waiting = merge_busy or obstruction or occupied(robot, next_xy) or crossing_reserved(next_xy)
+                if not robot.waiting and self.crossing_band and self.crossing_band[0] < next_xy[1] < self.crossing_band[1]:
+                    neighbors = (other.xy for other in active.values() if other is not robot)
+                    robot.crossing_exit = self.clear_crossing_exit(robot.xy, goal, distance, speed_limit * DT, neighbors)
+                    robot.waiting = robot.crossing_exit is None
+                    if not robot.waiting:
+                        crossings.append(robot)
+                if robot.waiting:
+                    robot.waited += DT
+                    continue
             dx, dy = (next_xy[i] - robot.xy[i] for i in (0, 1))
             robot.xy = next_xy
+            if robot.crossing_exit is not None and math.dist(next_xy, robot.crossing_exit) <= 1e-8:
+                crossings.remove(robot)
+                robot.crossing_exit = None
             robot.estimate = (robot.estimate[0] + dx + .025 * move,
                               robot.estimate[1] + dy - .013 * move)
             robot.sigma = math.hypot(robot.sigma, .08 * move**.5)
             if distance <= move + 1e-8:
+                robot.merge_arrival = None
                 robot.anchor = target_name
                 robot.plan = robot.plan[1:]
                 robot.done = target_name == robot.destination
-                if not robot.done and (fleet is self.independent or robot.name not in self.rerouted):
+                if not robot.done and fleet is self.independent:
                     visible = Counter((r.anchor,r.next_point) for r in fleet
                                       if r is not robot and r.started and not r.done
                                       and math.dist(r.xy, robot.xy) < 1.8)
@@ -313,6 +424,9 @@ class World(PassengerCar):
             "t": self.now, "robots": len(self.robots),
             "tasks_done": sum(robot.done for robot in self.robots),
             "robots_waiting": sum(robot.waiting and not robot.done for robot in self.robots),
+            "dispatch_pending": sum(not robot.started and robot.starts <= self.now for robot in self.robots),
+            "dispatch_wait_s": round(sum(robot.release_wait if robot.started else max(0., self.now - robot.starts)
+                                         for robot in self.robots), 2),
             "rerouted": len(self.rerouted), "first_reroute_s": self.first_reroute,
             "first_camera_s": self.first_camera, "first_car_sight_s": self.first_local,
             "brake_start_s": self.first_brake, "stop_margin_m": self.stop_margin,

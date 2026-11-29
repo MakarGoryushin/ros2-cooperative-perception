@@ -3,12 +3,17 @@ from collections import Counter
 
 from .scene import DT, EDGES, edge_distance, packet, route
 
+# These limits count reserved routes, including rovers still approaching the segment.
+ROUTE_CAPACITY = {("fork", "east"): 6, ("north", "goal"): 6,
+                  ("arcade", "goal"): 12, ("gate", "goal"): 2}
+
 
 class Dispatcher:
     def __init__(self):
         self.robots = {}
         self.blocked = set()
         self.first_closure = None
+        self.admissions = {}
 
     def receive(self, now, inbox):
         outgoing = []
@@ -20,6 +25,8 @@ class Dispatcher:
                 outgoing.append(alert)
             elif kind == "status":
                 self.robots[sender] = (now, data)
+                if data["started"]:
+                    self.admissions.pop(sender, None)
             elif kind == "map" and data.get("obstacle"):
                 point, sigma = data["obstacle"], data["sigma"]
                 candidates = sorted((edge_distance(point, edge), edge) for edge in EDGES)
@@ -31,17 +38,32 @@ class Dispatcher:
                         if self.first_closure is None:
                             self.first_closure = now
         if round(now / DT) % 8 == 0:
-            live = {name: info for name, (seen, info) in self.robots.items()
-                    if now - seen <= 1.0 and not info["done"]}
+            self.admissions = {name: grant for name, grant in self.admissions.items()
+                               if now - grant[0] < 1.2}
+            live = {name: info for name, (_, info) in self.robots.items()
+                    if info["started"] and not info["done"]}
             load = Counter(edge for info in live.values()
                            for edge in zip(info["plan"], info["plan"][1:]))
+            load.update(edge for _, path in self.admissions.values() for edge in zip(path, path[1:]))
             for name, info in sorted(live.items()):
                 previous = list(zip(info["plan"], info["plan"][1:]))
+                if not self.blocked.intersection(previous):
+                    continue
                 load.subtract(previous)
                 path = route(info["anchor"], self.blocked, load, info.get("destination","goal"))
                 load.update(zip(path, path[1:]) if path else previous)
                 if path and path != info["plan"]:
                     outgoing.append(packet("route", "dispatcher", name, now, 0, 0.6, path))
+            for name, (seen, info) in sorted(self.robots.items()):
+                if now - seen > 1.0 or info["started"] or name in self.admissions:
+                    continue
+                full = {edge for edge, capacity in ROUTE_CAPACITY.items() if load[edge] >= capacity}
+                path = route(info["anchor"], self.blocked | full, load, info["destination"])
+                if not path:
+                    continue
+                self.admissions[name] = now, path
+                load.update(zip(path, path[1:]))
+                outgoing.append(packet("admission", "dispatcher", name, now, 0, .6, path))
         return outgoing
 
     def state(self):

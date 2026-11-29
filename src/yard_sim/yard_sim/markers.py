@@ -4,7 +4,11 @@ import math
 from geometry_msgs.msg import Point
 from visualization_msgs.msg import Marker, MarkerArray
 
-from .scene import RELAYS, REFLECTORS, BUILDINGS, city_traffic, pedestrian_positions, cyclist_positions, BASE, BLOCKER, CAMERA, CLOSURE_TIME, EDGES, REFLECTOR, RELAY, truck_bounds, WAYPOINTS
+from .scene import (BASE, BLOCKER, BUILDINGS, CAMERA, CLOSURE_TIME, CYCLIST_LENGTH,
+                    CYCLIST_WIDTH, DRONE_SIZE, EDGES, PASSENGER_CAR_SIZE, PEDESTRIAN_RADIUS,
+                    REFLECTOR, REFLECTORS, RELAY, RELAYS, REPAIR_SIZE, ROVER_SIZE,
+                    STREET_CAR_SIZE, WAYPOINTS, city_traffic, cyclist_positions,
+                    pedestrian_positions, truck_bounds)
 
 
 def draw(world, state):
@@ -56,11 +60,11 @@ def draw(world, state):
     box((4.,-16.), (34.,6.,.05), slate)
     for name, xy in city_traffic(world.now, world.cars, world.drones).items():
         drone = name.startswith("drone")
-        box(xy, (.6,.6,.25) if drone else (3.7,1.55,.7), amber if drone else pale, z=5. if drone else .4)
+        box(xy, (*DRONE_SIZE, .25) if drone else (*STREET_CAR_SIZE, .7), amber if drone else pale, z=5. if drone else .4)
     for xy in pedestrian_positions(world.now, world.pedestrians):
-        add(Marker.SPHERE, xy, (.3,.3,1.2), (.4,.6,.8,1.), z=.6)
+        add(Marker.SPHERE, xy, (2 * PEDESTRIAN_RADIUS, 2 * PEDESTRIAN_RADIUS, 1.2), (.4,.6,.8,1.), z=.6)
     for xy in cyclist_positions(world.now, world.cyclist_count):
-        box(xy, (1.5,.45,.6), amber, z=.35)
+        box(xy, (CYCLIST_LENGTH, CYCLIST_WIDTH, .6), amber, z=.35)
     x0, x1, y0, y1 = truck_bounds(world.now)
     box(((x0+x1)/2, (y0+y1)/2), (x1-x0, y1-y0, .75), (.42, .49, .58, 1.), z=.41)
     box(((x0+x1)/2,y1-1.), (x1-x0,2.,1.2), (.8,.45,.23,1.), z=.65)
@@ -90,21 +94,23 @@ def draw(world, state):
     if link and world.now - link["at"] < .45:
         line(link["points"], cyan if link["ghz"] > 100 else amber, .19, z=.4)
     if world.now >= CLOSURE_TIME:
-        box(BLOCKER, (.75, .82, .58), red, z=.33)
+        box(BLOCKER, (*REPAIR_SIZE, .58), red, z=.33)
         text((BLOCKER[0], BLOCKER[1]-.72), "Footpath repairs", .42, red)
 
-    box((0., world.car_y-1.95), (1.78, 3.9, .54), red if "brake" in world.car_reason else cyan, z=.34)
+    box((0., world.car_y - PASSENGER_CAR_SIZE[1] / 2), (*PASSENGER_CAR_SIZE, .54),
+        red if "brake" in world.car_reason else cyan, z=.34)
     box((0., world.car_y-.65), (1.50, 1.0, .59), (.14, .34, .45, 1.), z=.48)
-    if world.cyclist_count > 0 and -14 < world.cyclist[0] < 17:
-        add(Marker.SPHERE, world.cyclist, (.48, .48, .48), amber, z=.31)
-        if world.camera_sees():
-            line([CAMERA, world.cyclist], (.71, .81, .87, .65), .055, z=.25)
+    cyclist = world.cyclist
+    if cyclist is not None and cyclist[0] < 17:
+        add(Marker.SPHERE, cyclist, (.48, .48, .48), amber, z=.31)
+        if world.camera_track() is not None:
+            line([CAMERA, cyclist], (.71, .81, .87, .65), .055, z=.25)
 
     for robot in world.robots:
         # Maintain stable marker IDs. Scheduled or completed robots use transparent markers.
         visible = robot.started and not robot.done
         moving_color = amber if robot.waiting else lime
-        box(robot.xy, (.43, .43, .36), moving_color if visible else (0., 0., 0., 0.), z=.22)
+        box(robot.xy, (*ROVER_SIZE, .36), moving_color if visible else (0., 0., 0., 0.), z=.22)
     selected = next((robot for robot in world.robots if robot.started and not robot.done), None)
     if selected and selected.plan:
         points = [selected.xy]

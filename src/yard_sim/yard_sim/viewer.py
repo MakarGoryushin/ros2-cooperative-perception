@@ -6,9 +6,10 @@ from pathlib import Path
 from threading import Lock, Thread
 from urllib.parse import urlparse, parse_qs
 
-from .scene import (RELAYS, REFLECTORS, EDGES, truck_bounds, BUILDINGS, city_traffic,
-                    BASE, CAMERA, BLOCKER, CLOSURE_TIME, WAYPOINTS,
-                    pedestrian_positions, cyclist_positions)
+from .scene import (BASE, BIKE_LANE_WIDTH, BLOCKER, BUILDINGS, CAMERA, CLOSURE_TIME,
+                    COURTYARD_ROAD_HALF_WIDTH, COURTYARD_ROAD_X, EDGES, REFLECTORS,
+                    RELAYS, ROVER_SIZE, WAYPOINTS, city_traffic, cyclist_positions,
+                    pedestrian_positions, truck_bounds)
 
 DEFAULT = dict(robots=32, cars=12, drones=3, pedestrians=12, cyclists=2,
                generation="6g", weather="dry", seed=1)
@@ -42,20 +43,22 @@ def fleet_view(fleet):
     return dict(fleet=[[*r.xy, int(r.waiting)] for r in active],
                 routes={r.name: [r.xy, *[WAYPOINTS[k] for k in r.plan[1:]]] for r in active},
                 occupancy=[[a,b,n] for (a,b),n in occupancy.items()],
-                done=sum(r.done for r in fleet), waiting=sum(r.waiting for r in active),
+                started=sum(r.started for r in fleet), done=sum(r.done for r in fleet), waiting=sum(r.waiting for r in active),
                 wait=round(sum(r.waited for r in fleet),2), active=len(active))
 
 
 def frame(world, state):
     managed, solo = fleet_view(world.robots), fleet_view(world.independent)
-    managed.update(y=world.car_y, car=world.car_reason, visible=world.local_sees())
+    managed.update(y=world.car_y, car=world.car_reason, visible=world.local_sees(),
+                   pending=state["dispatch_pending"], release_wait=state["dispatch_wait_s"])
     solo.update(y=world.local_only.car_y, car=world.local_only.car_reason,
                 visible=world.local_only.local_sees())
+    cyclists = cyclist_positions(world.now, world.cyclist_count)
     return dict(run_id=world.run_id, t=world.now, truck=truck_bounds(world.now),
                 traffic=city_traffic(world.now,world.cars,world.drones),
                 people=pedestrian_positions(world.now,world.pedestrians),
-                cyclists=cyclist_positions(world.now,world.cyclist_count),
-                x=world.cyclist[0], camera=world.camera_sees(),
+                cyclists=cyclists, x=cyclists[0][0] if cyclists else None,
+                camera=world.camera_track() is not None,
                 managed=managed, solo=solo, paths=state["paths"], link=state.get("link"),
                 rain=state["rain"], net=state["up"], closed=bool(state["blocked"]),
                 maps=[state["delivered"].get("map",0),state["sent"].get("map",0)],
@@ -77,9 +80,11 @@ def page(live=False):
                 frames.append(frame(world,state))
         simulate(**DEFAULT, record=capture)
     geometry = dict(relays=RELAYS,reflectors=REFLECTORS,edges=EDGES,buildings=BUILDINGS,
-                    base=BASE,camera=CAMERA,blocker=BLOCKER,closure=CLOSURE_TIME,points=WAYPOINTS)
+                    base=BASE,camera=CAMERA,blocker=BLOCKER,closure=CLOSURE_TIME,points=WAYPOINTS,
+                    courtyard_road=(COURTYARD_ROAD_X, 2 * COURTYARD_ROAD_HALF_WIDTH), bike_lane=BIKE_LANE_WIDTH,
+                    rover_half_height=ROVER_SIZE[1] / 2)
     data = dict(geo=geometry,live=live,frames=frames,defaults=DEFAULT)
-    return Path(__file__).with_name("dashboard.html").read_text().replace("__DATA__", json.dumps(data))
+    return Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8").replace("__DATA__", json.dumps(data))
 
 
 def main():
